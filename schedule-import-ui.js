@@ -1,4 +1,6 @@
 import { dateLabel, validateState } from './domain.js';
+import { openPeriod, openCollectionFile } from './schedule-periods.js';
+import { classifyDay } from './calendar.js';
 import { extractPdf } from './pdf-reader.js';
 import { parseSchedule } from './schedule-parser.js';
 import { prepareScheduleImport, applyScheduleImport } from './schedule-domain.js';
@@ -8,7 +10,7 @@ const ui = {
   progress: 0, progressText: '', error: '', notice: '', jobId: '',
   mode: 'person', target: '', search: '', selected: null, acknowledge: false,
   replaceImported: false, useDefaultTimes: false, defaultStart: '', defaultEnd: '',
-  yearHint: '', weekHint: '', rememberTarget: true, completed: null, pendingCommit: null, stateScope: null,
+  ocr: 'auto', yearHint: '', weekHint: '', rememberTarget: true, completed: null, pendingCommit: null, stateScope: null,
   calendarBatch: false, aliases: [], renameAliases: false
 };
 const kindLabels = { work: 'Arbejde', off: 'Fridag', holiday: 'Ferie', freeHoliday: 'Feriefridag', sick: 'Sygdom', absence: 'Fravær', unassigned: 'Ingen bemanding', unknown: 'Uafklaret' };
@@ -21,6 +23,10 @@ const warningText = value => typeof value === 'string' ? value : value?.message 
 const vehicleLabel = value => /^\d+$/.test(String(value || '').trim()) ? `Vogn ${value}` : String(value || '');
 let latestContext = null;
 let keyListenerInstalled = false;
+
+export function schedulePending() {
+  return Boolean(ui.busy || ui.pendingCommit || ui.candidates.length);
+}
 
 function currentJob(ctx) {
   return ctx.state.jobs.find(job => job.id === ui.jobId);
@@ -94,7 +100,13 @@ function summaryDates(items) {
 }
 
 function uploadPanel(ctx) {
-  return `<section class="card schedule-upload-card"><div class="panel-head"><div class="panel-title-group">${icon('export')}<div><span class="surface-label">01 · VÆLG DINE ARBEJDSPLANER</span><h2>Fra PDF til din kalender</h2></div></div>${ui.candidates.length && !ui.busy && !ui.pendingCommit ? '<button class="button subtle" type="button" data-schedule-action="reset">Start forfra</button>' : ''}</div><div class="schedule-upload-body"><input id="schedule-pdf-files" type="file" accept="application/pdf,.pdf" multiple hidden><input id="schedule-calendar-file" type="file" accept="application/json,.json" hidden><div class="schedule-dropzone${ui.busy ? ' is-busy' : ''}" id="schedule-dropzone" role="group" aria-label="Vælg eller slip PDF-filer"><div>${icon('calendar', 76, 'schedule-upload-art')}<h3>${ui.busy ? 'Læser dine arbejdsplaner…' : 'Slip dine PDF-filer her'}</h3><p>Vælg op til to PDF-filer på hver 20 MB eller én kalenderfil i JSON-format.</p><div class="schedule-upload-actions"><button class="button primary" type="button" data-schedule-action="choose"${ui.busy || ui.pendingCommit ? ' disabled' : ''}>${ui.candidates.length ? 'Vælg andre PDF-filer' : 'Vælg PDF-filer'}</button><button class="button secondary" type="button" data-schedule-action="choose-calendar"${ui.busy || ui.pendingCommit ? ' disabled' : ''}>Vælg kalenderfil (JSON)</button></div></div></div>${ui.busy ? `<div class="schedule-progress-region"><div class="schedule-progress-heading"><span id="schedule-progress-label" role="status" aria-live="polite">${escape(ctx, ui.progressText)}</span><button class="button secondary" type="button" data-schedule-action="cancel">Afbryd læsning</button></div><progress id="schedule-progress" max="100" value="${ui.progress}" aria-label="Læsning af arbejdsplaner" aria-valuetext="${escape(ctx, ui.progressText)}"></progress><p class="muted">Du kan også trykke Escape. Intet bliver tilføjet, mens filerne læses.</p></div>` : ''}${ui.files.length ? `<ul class="schedule-file-list">${ui.files.map(file => `<li><span><strong>${escape(ctx, file.name)}</strong><small>${(file.size / 1024 / 1024).toLocaleString('da-DK', { maximumFractionDigits: 1 })} MB${file.pageCount ? ` · ${file.pageCount} sider` : ''}${file.rowCount !== undefined ? ` · ${file.rowCount} rækker fundet` : ''}</small></span><span class="badge${file.error ? ' schedule-danger' : ''}">${file.error ? 'Kunne ikke læses' : file.rowCount !== undefined ? 'Læst lokalt' : 'Valgt'}</span>${file.error ? `<p class="schedule-error">${escape(ctx, file.error)}</p>` : ''}</li>`).join('')}</ul>` : ''}<details class="schedule-date-hints"><summary>Hvis år eller ugenummer mangler i filen</summary><p>Angiv kun de oplysninger, du kender fra planen. De bruges ved næste filvalg.</p><div class="form-grid"><label class="field"><span>Årstal · valgfrit</span><input type="number" min="2000" max="2100" step="1" data-schedule-option="yearHint" value="${escape(ctx, ui.yearHint)}" placeholder="Fx 2026"${ui.busy || ui.pendingCommit ? ' disabled' : ''}></label><label class="field"><span>Ugenummer · valgfrit</span><input type="number" min="1" max="53" step="1" data-schedule-option="weekHint" value="${escape(ctx, ui.weekHint)}" placeholder="1–53"${ui.busy || ui.pendingCommit ? ' disabled' : ''}></label></div></details><div class="schedule-privacy-note"><span class="status-dot"></span><p>Filerne læses lokalt på din enhed. PDF-filerne gemmes ikke i appen. Først dit gennemsete udvalg bliver gemt som kalenderplaner.</p></div></div></section>`;
+  return `<section class="card schedule-upload-card"><div class="panel-head"><div class="panel-title-group">${icon('export')}<div><span class="surface-label">01 · VÆLG DINE ARBEJDSPLANER</span><h2>Fra PDF til din kalender</h2></div></div>${ui.candidates.length && !ui.busy && !ui.pendingCommit ? '<button class="button subtle" type="button" data-schedule-action="reset">Start forfra</button>' : ''}</div><div class="schedule-upload-body"><input id="schedule-pdf-files" type="file" accept="application/pdf,.pdf" multiple hidden><input id="schedule-calendar-file" type="file" accept="application/json,.json" hidden><div class="schedule-dropzone${ui.busy ? ' is-busy' : ''}" id="schedule-dropzone" role="group" aria-label="Vælg eller slip PDF-filer"><div>${icon('calendar', 76, 'schedule-upload-art')}<h3>${ui.busy ? 'Læser dine arbejdsplaner…' : 'Slip dine PDF-filer her'}</h3><p>Vælg op til to PDF-filer på hver 20 MB eller én kalenderfil i JSON-format.</p><div class="schedule-upload-actions"><button class="button primary" type="button" data-schedule-action="choose"${ui.busy || ui.pendingCommit ? ' disabled' : ''}>${ui.candidates.length ? 'Vælg andre PDF-filer' : 'Vælg PDF-filer'}</button><button class="button secondary" type="button" data-schedule-action="choose-calendar"${ui.busy || ui.pendingCommit ? ' disabled' : ''}>Vælg kalenderfil (JSON)</button></div></div></div>${ui.busy ? `<div class="schedule-progress-region"><div class="schedule-progress-heading"><span id="schedule-progress-label" role="status" aria-live="polite">${escape(ctx, ui.progressText)}</span><button class="button secondary" type="button" data-schedule-action="cancel">Afbryd læsning</button></div><progress id="schedule-progress" max="100" value="${ui.progress}" aria-label="Læsning af arbejdsplaner" aria-valuetext="${escape(ctx, ui.progressText)}"></progress><p class="muted">Du kan også trykke Escape. Intet bliver tilføjet, mens filerne læses.</p></div>` : ''}${ui.files.length ? `<ul class="schedule-file-list">${ui.files.map(file => `<li><span><strong>${escape(ctx, file.name)}</strong><small>${(file.size / 1024 / 1024).toLocaleString('da-DK', { maximumFractionDigits: 1 })} MB${file.pageCount ? ` · ${file.pageCount} sider` : ''}${file.rowCount !== undefined ? ` · ${file.rowCount} rækker fundet` : ''}</small></span><span class="badge${file.error ? ' schedule-danger' : ''}">${file.error ? 'Kunne ikke læses' : file.rowCount !== undefined ? 'Læst lokalt' : 'Valgt'}</span>${file.error ? `<p class="schedule-error">${escape(ctx, file.error)}</p>` : ''}</li>`).join('')}</ul>` : ''}<label class="field schedule-ocr"><span>Tekstgenkendelse · kun på enheden</span>
+      <select data-schedule-option="ocr"${ui.busy || ui.pendingCommit ? ' disabled' : ''}>
+        <option value="auto"${ui.ocr === 'auto' ? ' selected' : ''}>Dansk OCR på sider uden tekst</option>
+        <option value="all"${ui.ocr === 'all' ? ' selected' : ''}>Dansk OCR på alle sider</option>
+        <option value="off"${ui.ocr === 'off' ? ' selected' : ''}>Brug kun PDF-teksten</option>
+      </select>
+    </label><details class="schedule-date-hints"><summary>Hvis år eller ugenummer mangler i filen</summary><p>Gælder den første tabel i hver fil. Oplysninger i selve tabellen har forrang.</p><div class="form-grid"><label class="field"><span>Årstal · valgfrit</span><input type="number" min="2000" max="2100" step="1" data-schedule-option="yearHint" value="${escape(ctx, ui.yearHint)}" placeholder="Fx 2026"${ui.busy || ui.pendingCommit ? ' disabled' : ''}></label><label class="field"><span>Ugenummer · valgfrit</span><input type="number" min="1" max="53" step="1" data-schedule-option="weekHint" value="${escape(ctx, ui.weekHint)}" placeholder="1–53"${ui.busy || ui.pendingCommit ? ' disabled' : ''}></label></div></details><div class="schedule-privacy-note"><span class="status-dot"></span><p>Filerne læses lokalt på din enhed. PDF-filerne gemmes ikke i appen. Først dit gennemsete udvalg bliver gemt som kalenderplaner.</p></div></div></section>`;
 }
 
 function selectionPanel(ctx) {
@@ -113,13 +125,14 @@ function confidenceLabel(value) {
 }
 
 function reviewRow(ctx, item) {
+  const day = classifyDay(item.plan.date, currentJob(ctx));
   const candidate = item.candidate || {}, plan = item.plan || {};
   const rowWarnings = [...new Set([...(candidate.warnings || []), ...(item.warnings || []), ...(item.errors || [])].map(warningText).filter(Boolean))];
   const source = candidate.source || {};
   const selected = ui.selected?.has(item.id) && isEligible(item);
   const sourceTime = candidate.start && candidate.end ? `${candidate.start}–${candidate.end}` : 'Tid ikke angivet';
   const plannedTime = plan.start && plan.end ? `${plan.start}–${plan.end}` : '';
-  return `<tr class="schedule-row schedule-row-${escape(ctx, item.status)}${selected ? ' is-selected' : ''}"><td><label class="schedule-row-select"><input type="checkbox" data-schedule-row="${escape(ctx, item.id)}"${checked(selected)}${!isEligible(item) ? ' disabled' : ''}><span class="sr-only">Vælg vagt ${escape(ctx, plan.date || candidate.date || 'uden dato')} for ${escape(ctx, candidate.person || candidate.vehicle)}</span></label></td><td><strong>${escape(ctx, dateLabel(plan.date || candidate.date, { weekday: 'short', year: 'numeric' }))}</strong><small>${source.week ? `Uge ${Number(source.week)}` : ''}</small></td><td><strong>${escape(ctx, candidate.person || 'Ikke angivet')}</strong><small>${candidate.vehicle ? escape(ctx, vehicleLabel(candidate.vehicle)) : 'Vogn / arbejdssted ikke angivet'}</small></td><td><strong>${escape(ctx, candidate.task || plan.title || 'Ikke angivet')}</strong><small>${candidate.route ? `Tur ${escape(ctx, candidate.route)}` : ''}</small><span class="schedule-kind">${escape(ctx, kindLabels[plan.kind || candidate.kind] || 'Uafklaret')}</span></td><td><span>${escape(ctx, sourceTime)}</span>${plannedTime && plannedTime !== sourceTime ? `<small>Din standardtid: ${escape(ctx, plannedTime)}</small>` : !plannedTime ? '<small>Gemmes som heldagsplan</small>' : ''}</td><td><span class="badge schedule-status-${escape(ctx, item.status)}">${statusLabels[item.status] || 'Kontrollér'}</span><small class="schedule-confidence${item.needsReview ? ' schedule-warning-text' : ''}">${confidenceLabel(candidate.confidence)}</small>${item.needsReview ? '<span class="schedule-review-flag">Vælg aktivt og bekræft kontrollen</span>' : ''}${rowWarnings.length ? `<details class="schedule-row-warnings"><summary>${rowWarnings.length} opmærksomhedspunkter</summary><ul>${rowWarnings.map(message => `<li>${escape(ctx, message)}</li>`).join('')}</ul></details>` : ''}<small class="schedule-source-ref">${escape(ctx, source.fileName || '')}${source.page ? ` · side ${Number(source.page)}` : ''}${source.row !== undefined ? ` · række ${escape(ctx, source.row)}` : ''}</small></td><td>${ui.calendarBatch ? '' : `<button class="button subtle" type="button" data-schedule-action="edit-row" data-id="${escape(ctx, candidate.id || item.id)}">Kontrollér / ret</button>`}</td></tr>`;
+  return `<tr class="schedule-row schedule-row-${escape(ctx, item.status)}${selected ? ' is-selected' : ''}"><td><label class="schedule-row-select"><input type="checkbox" data-schedule-row="${escape(ctx, item.id)}"${checked(selected)}${!isEligible(item) ? ' disabled' : ''}><span class="sr-only">Vælg vagt ${escape(ctx, plan.date || candidate.date || 'uden dato')} for ${escape(ctx, candidate.person || candidate.vehicle)}</span></label></td><td><strong>${escape(ctx, dateLabel(plan.date || candidate.date, { weekday: 'short', year: 'numeric' }))}</strong><small>${day.week ? `Uge ${day.week} · ${escape(ctx, day.label)} · ${escape(ctx, plan.scheme)} dage` : 'Kontrollér datoen'}</small></td><td><strong>${escape(ctx, candidate.person || 'Ikke angivet')}</strong><small>${candidate.vehicle ? escape(ctx, vehicleLabel(candidate.vehicle)) : 'Vogn / arbejdssted ikke angivet'}</small></td><td><strong>${escape(ctx, candidate.task || plan.title || 'Ikke angivet')}</strong><small>${candidate.route ? `Tur ${escape(ctx, candidate.route)}` : ''}</small><span class="schedule-kind">${escape(ctx, kindLabels[plan.kind || candidate.kind] || 'Uafklaret')}</span></td><td><span>${escape(ctx, sourceTime)}</span>${plannedTime && plannedTime !== sourceTime ? `<small>Din standardtid: ${escape(ctx, plannedTime)}</small>` : !plannedTime ? '<small>Gemmes som heldagsplan</small>' : ''}</td><td><span class="badge schedule-status-${escape(ctx, item.status)}">${statusLabels[item.status] || 'Kontrollér'}</span><small class="schedule-confidence${item.needsReview ? ' schedule-warning-text' : ''}">${confidenceLabel(candidate.confidence)}</small>${item.needsReview ? '<span class="schedule-review-flag">Vælg aktivt og bekræft kontrollen</span>' : ''}${rowWarnings.length ? `<details class="schedule-row-warnings"><summary>${rowWarnings.length} opmærksomhedspunkter</summary><ul>${rowWarnings.map(message => `<li>${escape(ctx, message)}</li>`).join('')}</ul></details>` : ''}<small class="schedule-source-ref">${escape(ctx, source.fileName || '')}${source.page ? ` · side ${Number(source.page)}` : ''}${source.row !== undefined ? ` · række ${escape(ctx, source.row)}` : ''}</small></td><td>${ui.calendarBatch ? '' : `<button class="button subtle" type="button" data-schedule-action="edit-row" data-id="${escape(ctx, candidate.id || item.id)}">Kontrollér / ret</button>`}</td></tr>`;
 }
 
 function reviewPanel(ctx) {
@@ -144,19 +157,24 @@ function recoveryPanel(ctx) {
 
 export function renderScheduleImport(ctx) {
   if (ui.stateScope && ui.stateScope !== ctx.state) {
+    // When the active account changes no draft, filenames or OCR output may
+    // be exposed in the next workspace.
+    resetImport();
+    ui.jobId = '';
+    ui.yearHint = '';
+    ui.weekHint = '';
     ui.selected = new Set(); ui.acknowledge = false; ui.replaceImported = false; ui.renameAliases = false;
-    if (ui.completed) { ui.completed = null; ui.files = []; }
-    if (ui.pendingCommit && !ctx.isDemo && (ui.pendingCommit.renamed || ui.pendingCommit.planIds.filter(id => ctx.state.plans.some(plan => plan.id === id)).length < ui.pendingCommit.added)) {
-      ui.pendingCommit = null;
-      ui.error = 'De aktuelle data er ændret. Gennemgå dit udvalg igen. De læste rækker er beholdt.';
-    }
   }
   ui.stateScope = ctx.state;
   if (!ctx.state.jobs.some(job => job.id === ui.jobId)) {
     if (ui.jobId) { ui.selected = new Set(); ui.acknowledge = false; }
     ui.jobId = ctx.state.settings.defaultJobId || ctx.state.jobs[0]?.id || '';
   }
-  return `<div id="schedule-import"><div class="page-heading"><div class="page-intro">${icon('calendar', 64, 'page-title-icon')}<div class="page-heading-copy"><span class="section-label">DIN PLAN, UDEN GENINDTASTNING</span><h1>Importér arbejdsplan</h1><p class="muted">Læs en PDF eller en kalenderfil lokalt, og gennemgå vagterne før de lægges i kalenderen.</p></div></div></div>${ui.error ? `<div class="notice error-notice" role="alert">${escape(ctx, ui.error)}</div>` : ''}${ui.notice ? `<div class="notice" role="status">${escape(ctx, ui.notice)}</div>` : ''}${ui.pendingCommit ? recoveryPanel(ctx) : ''}${ui.completed ? `<section class="card schedule-complete"><div>${icon('calendar', 76)}<span class="surface-label">PLANEN ER KLAR</span><h2>${ui.completed.added ? `${ui.completed.added} vagter tilføjet` : 'Navnerettelser gemt'}</h2><p>${ui.completed.renamed ? `${ui.completed.renamed} kalender- eller profiloplysninger blev rettet. ` : ''}${ui.completed.replaced ? `${ui.completed.replaced} tidligere PDF-vagter blev erstattet. ` : ''}${ui.completed.skipped ? `${ui.completed.skipped} rækker blev sprunget over. ` : ''}Åbn kalenderen for at se planen og registrere dagen, når du har arbejdet.</p></div><button class="button primary" type="button" data-schedule-action="calendar">Åbn kalender</button><button class="button secondary" type="button" data-schedule-action="reset">Importér en ny plan</button></section>` : ''}${uploadPanel(ctx)}${ui.warnings.length && !ui.busy ? `<details class="card schedule-file-warnings"><summary>${ui.warnings.length} beskeder fra læsningen</summary><ul>${ui.warnings.map(message => `<li>${escape(ctx, warningText(message))}</li>`).join('')}</ul></details>` : ''}${ui.candidates.length && !ui.busy && !ui.completed && !ui.pendingCommit ? `<div class="schedule-workspace">${selectionPanel(ctx)}${reviewPanel(ctx)}</div>` : ''}</div>`;
+  return `<div id="schedule-import"><div class="page-heading"><div class="page-intro">${icon('calendar', 64, 'page-title-icon')}<div class="page-heading-copy"><span class="section-label">DIN PLAN, UDEN GENINDTASTNING</span><h1>Importér arbejdsplan</h1><p class="muted">Læs en PDF eller en kalenderfil lokalt, og gennemgå vagterne før de lægges i kalenderen.</p></div></div></div>${ui.error ? `<div class="notice error-notice" role="alert">${escape(ctx, ui.error)}</div>` : ''}${ui.notice ? `<div class="notice" role="status">${escape(ctx, ui.notice)}</div>` : ''}${ui.pendingCommit ? recoveryPanel(ctx) : ''}${ui.completed ? `<section class="card schedule-complete"><div>${icon('calendar', 76)}<span class="surface-label">PLANEN ER KLAR</span><h2>${ui.completed.added ? `${ui.completed.added} vagter tilføjet` : 'Navnerettelser gemt'}</h2><p>${ui.completed.renamed ? `${ui.completed.renamed} kalender- eller profiloplysninger blev rettet. ` : ''}${ui.completed.replaced ? `${ui.completed.replaced} tidligere PDF-vagter blev erstattet. ` : ''}${ui.completed.skipped ? `${ui.completed.skipped} rækker blev sprunget over. ` : ''}Åbn kalenderen for at se planen og registrere dagen, når du har arbejdet.</p></div><button class="button primary" type="button" data-schedule-action="calendar">Åbn kalender</button><button class="button secondary" type="button" data-schedule-action="reset">Importér en ny plan</button></section>` : ''}${!ui.busy && !ui.pendingCommit ? `<section class="card schedule-period-intro"><div><h2>Særlig arbejdsperiode</h2>
+      <p class="muted">Planlæg fx julekørsel på tværs af uger. Vælg arbejdsordning og fridage pr. dato.</p></div>
+      <button class="button secondary" type="button" data-schedule-action="period">Planlæg periode</button>
+      <input id="collection-file" type="file" accept=".json,application/json" hidden>
+      <button class="button secondary" type="button" data-schedule-action="collection">Flyttede tømninger (JSON)</button></section>` : ''}${uploadPanel(ctx)}${ui.warnings.length && !ui.busy ? `<details class="card schedule-file-warnings"><summary>${ui.warnings.length} beskeder fra læsningen</summary><ul>${ui.warnings.map(message => `<li>${escape(ctx, warningText(message))}</li>`).join('')}</ul></details>` : ''}${ui.candidates.length && !ui.busy && !ui.completed && !ui.pendingCommit ? `<div class="schedule-workspace">${selectionPanel(ctx)}${reviewPanel(ctx)}</div>` : ''}</div>`;
 }
 
 function resetSelection() {
@@ -277,7 +295,7 @@ async function readFiles(ctx, fileList) {
       if (signal.aborted) throw new DOMException('Afbrudt', 'AbortError');
       const file = files[index];
       try {
-        const extracted = await extractPdf(file, { signal, onProgress: progress => {
+        const extracted = await extractPdf(file, { signal, ocr: ui.ocr, onProgress: progress => {
           if (run !== ui.run || signal.aborted) return;
           const percent = Number.isFinite(progress.percent) ? progress.percent : progress.total ? progress.completed / progress.total * 100 : 0;
           ui.progress = Math.max(0, Math.min(100, (index + percent / 100) / files.length * 100));
@@ -302,7 +320,7 @@ async function readFiles(ctx, fileList) {
     if (run !== ui.run) return;
     ui.candidates = candidates;
     ui.warnings = [...new Set(warnings)];
-    if (!candidates.length) ui.error = 'Der blev ikke fundet vagter, som kan gennemgås. Kontrollér, at PDF-filen indeholder søgbar tekst og en arbejdsplan.';
+    if (!candidates.length) ui.error = 'Der blev ikke fundet vagter, som kan gennemgås. Kontrollér tabeloverskrifterne. Prøv dansk OCR på alle sider ved en skannet plan.';
     else {
       if (!candidates.some(candidate => candidateNames(candidate).length) && candidates.some(candidate => candidate.vehicle)) ui.mode = 'vehicle';
       ui.notice = `${candidates.length} rækker er læst. Vælg nu den person eller vogn, du vil importere for.`;
@@ -395,6 +413,8 @@ function commit(ctx) {
 
 function act(ctx, button) {
   const { scheduleAction: action, mode, value, id } = button.dataset;
+  if (action === 'collection' && !ui.busy && !ui.pendingCommit) return document.querySelector('#collection-file')?.click();
+  if (action === 'period' && !ui.busy && !ui.pendingCommit) return openPeriod(ctx);
   if (action === 'choose') { if (ui.pendingCommit) { ctx.toast('Gem den klargjorte import først.'); return; } document.querySelector('#schedule-pdf-files')?.click(); return; }
   if (action === 'choose-calendar') { if (ctx.isDemo) return ctx.toast('Skift til dine egne data for at importere din arbejdsplan.'); if (!ui.pendingCommit && !ui.busy) document.querySelector('#schedule-calendar-file')?.click(); return; }
   if (action === 'cancel') return cancelReading(ctx);
@@ -419,6 +439,11 @@ export function bindScheduleImport(ctx) {
   latestContext = ctx;
   bindActions(ctx);
   document.querySelector('#schedule-pdf-files')?.addEventListener('change', event => { const files = Array.from(event.target.files || []); event.target.value = ''; readFiles(ctx, files); });
+  document.querySelector('#collection-file')?.addEventListener('change', event => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    openCollectionFile(ctx, file);
+  });
   document.querySelector('#schedule-calendar-file')?.addEventListener('change', event => {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -446,7 +471,7 @@ export function bindScheduleImport(ctx) {
     ui[option] = input.type === 'checkbox' ? input.checked : input.value;
     ui.error = '';
     if (option !== 'acknowledge' && option !== 'renameAliases') ui.acknowledge = false;
-    if (option === 'yearHint' || option === 'weekHint') return;
+    if (option === 'yearHint' || option === 'weekHint' || option === 'ocr') return;
     renderWithFocus(ctx, 'data-schedule-option', option);
   }));
   document.querySelectorAll('[data-schedule-row]').forEach(input => input.addEventListener('change', () => {

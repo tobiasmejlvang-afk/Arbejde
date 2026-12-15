@@ -69,7 +69,9 @@ function planDatesNear(plan, date) {
   if (!dateValid(plan.from) || !dateValid(plan.to) || !Array.isArray(plan.weekdays)) return [];
   return [-1, 0, 1].map(offset => addDays(date, offset)).filter(day => day >= plan.from && day <= plan.to && plan.weekdays.includes(((new Date(day + 'T00:00:00Z').getUTCDay() + 6) % 7) + 1));
 }
-function overlaps(a, b) {
+const notice = plan => plan.kind === 'unassigned' && Boolean(plan.originalCollectionDate);
+export function overlaps(a, b) {
+  if (notice(a) || notice(b)) return false;
   if (a.jobId !== b.jobId || !sharesResource(a, b)) return false;
   const span = interval(a);
   if (!span) return false;
@@ -90,7 +92,7 @@ function calendarDuplicate(plan, other) {
 }
 
 function calendarPlanConflict(plan, other) {
-  if (other.jobId !== plan.jobId) return false;
+  if (other.jobId !== plan.jobId || notice(other)) return false;
   const matchingDate = planDatesNear(other, plan.date).includes(plan.date);
   const names = exactPeople(other);
   return overlaps(plan, other) || (matchingDate && (!names.length || names.includes(exactName(plan.driver))));
@@ -184,6 +186,7 @@ export function prepareScheduleImport(state, candidates, options = {}) {
           item.existingPlanIds = oldPlans.map(plan => plan.id);
           item.batchConflictOnly = batch.length > 0 && !oldPlans.length && !actual.length;
           item.canReplace = !isCalendar && !actual.length && !batch.length && oldPlans.length > 0 && oldPlans.every(replaceablePdf);
+          if (item.canReplace) item.conflictRevisions = oldPlans.map(plan => JSON.stringify(plan));
           item.warnings.push(actual.length ? 'Der er en konflikt med registreret arbejde eller fravær.' : batch.length ? 'En anden kandidat i denne import overlapper.' : item.canReplace ? 'En tidligere PDF-plan overlapper og kan erstattes efter dit valg.' : 'En eksisterende arbejdsplan overlapper og bevares.');
         }
       }
@@ -217,6 +220,9 @@ export function applyScheduleImport(state, preview, selectedIds, {replaceImporte
     if (incoming.some(other => conflictsWith(plan, other))) throw new Error('De valgte planer overlapper hinanden.');
     const conflicts = comparable.filter(other => conflictsWith(plan, other));
     if (conflicts.length) {
+      // A stale preview must never authorize removal of a plan added or edited elsewhere.
+      const approved = item.conflictRevisions || [];
+      if (conflicts.some(other => !approved.includes(JSON.stringify(other)))) throw new Error('En plan er ændret efter din gennemgang. Åbn forhåndsvisningen igen.');
       if (isCalendar || !replaceImported || conflicts.some(other => !replaceablePdf(other))) throw new Error('Planen overlapper en manuel, gentaget eller ubekræftet plan.');
       conflicts.forEach(other => removed.add(other.id));
     }

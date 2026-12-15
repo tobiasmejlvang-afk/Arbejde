@@ -1,5 +1,36 @@
 .calendar-chip-compact { display: none; }
 
+/* A week number belongs to the whole row, including Mondays from another month. */
+.calendar-with-weeks > :is(.calendar-weekdays, .calendar-grid) {
+  grid-template-columns: clamp(32px, 4vw, 48px) repeat(7, minmax(0, 1fr));
+  column-gap: 1px;
+}
+.calendar-with-weeks .calendar-weekdays {
+  padding-inline: 1px;
+  background: var(--panel);
+  color: var(--text);
+}
+.calendar-week-label, .calendar-week-number {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--amber);
+}
+.calendar-week-number {
+  position: relative;
+  background: var(--panel-2);
+  text-align: center;
+  padding-block-start: 1.15rem;
+  font-size: .875rem;
+  line-height: 1;
+}
+@media (max-width: 540px) {
+  .calendar-week-number { padding-block-start: 13px; font-size: .8rem; }
+  .calendar-with-weeks .calendar-cell > button:first-child {
+    inline-size: 100%;
+    min-block-size: 34px;
+  }
+}
+
 .calendar-entry .calendar-entry-vehicle {
   display: -webkit-box;
   -webkit-box-orient: vertical;

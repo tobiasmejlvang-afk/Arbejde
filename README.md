@@ -1,4 +1,14 @@
-# Arbejde · Tid & Løn — v3.5.2
+# Arbejde · Tid & Løn 3.5.3
+
+[Åbn Arbejde på GitHub Pages](https://tobiasmejlvang-afk.github.io/Arbejde/). Åbn [brugervejledningen](USER-GUIDE.md) for registrering, kontrol og installation. Læs [opgraderingsvejledningen](MIGRATION-3.5.3.md) før brug af eksisterende data.
+
+Løn har nu syv visninger med kontrol, tidslinje, datostyrede aftaler, lønkalender, simulering og assistent. Planlagte vagter og foreløbige tømmedage opretter ingen arbejdstimer. Ugefridage i en godkendt plan kan påvirke betalingen af allerede registreret arbejde. Dansk OCR og helligdagskalender kører lokalt.
+
+- [Udgivelsesnoter](RELEASE-NOTES-3.5.3.md) og [ændringslog](CHANGELOG.md)
+- [Beregningsprincipper](RULES.md), [lønregler](PAYROLL-RULES.md) og [aftalekilder 2027–2028](ATL-2027-2028.md)
+- [Planer og OCR](PLANER.md), [testrapport](TEST-REPORT-3.5.3.md) og [kendte begrænsninger](KNOWN-ISSUES.md)
+
+## Videreført fra 3.5.2
 
 Lønoverblikket fremhæver timer for normal løn, sygdom og begge overtidstillæg. Normal løn omfatter grundlønnen for overarbejde; tillægstimer tælles én gang i de betalte timer. Valgfrie lønseddeltimer kan sammenholdes med appens timer.
 
@@ -10,7 +20,7 @@ Appen gemmer data i browserprofilen. Med en konto under **Indstillinger → Logi
 
 ## Version 3.2
 
-Under **Job & kontrakt** kan du angive to fulde timesatser for overarbejde. Brug **Overarbejde på sats 2 (min.)** i arbejdsregistreringen til at fordele overarbejdet. Appen bruger højst vagtens beregnede overarbejdsminutter på sats 2. Resten beregnes med sats 1, som fortsat er standard for tidligere registreringer. Fordelingen vises i **Løn & opsparing** og følger med i CSV-eksporten.
+Under **Job & kontrakt** kan du angive to fulde timesatser for overarbejde. I 3.5.3 skal du vælge **Manuel fordeling**, før du angiver minutter på sats 2. Appen bruger højst vagtens beregnede overarbejdsminutter på sats 2. Resten beregnes med sats 1, som fortsat er standard for tidligere registreringer. Fordelingen vises i **Løn & opsparing** og følger med i CSV-eksporten.
 
 Under **Indstillinger → Avancerede indstillinger** kan du vælge tema, menuplacering og startside. Her kan du også tilpasse overblikkets diagram og aktivitet, hurtigværktøjerne og visningen af timeren. En timer i gang kan stadig afsluttes.
 
@@ -44,7 +54,7 @@ Gentagen import springer dubletter over, og appen viser eventuelle konflikter f�
 
 ### PDF-import
 
-Læseren understøtter NVF-ugeplanernes tabel med vognrækker, ugens dage og personnavne. Tekst og udfyldte formularfelter læses med deres placering på siden. Andre PDF-layouts kan kræve manuel gennemgang og er ikke garanteret genkendt. Grænsen er 20 MiB og 30 sider pr. fil. Scannede PDFer uden tekstlag understøttes ikke; der er ingen OCR i appen.
+Læseren understøtter NVF-ugeplanernes tabel med vognrækker, ugens dage og personnavne. Tekst og udfyldte formularfelter læses med deres placering på siden. Andre PDF-layouts kan kræve manuel gennemgang og er ikke garanteret genkendt. Grænsen er 20 MiB og 30 sider pr. fil. Scannede PDF-filer kan læses med den medfølgende danske OCR-motor. Kontrollér altid forslagene.
 
 Importen viser dit valgte udsnit før lagring. Usikre eller delvise navnematch kræver dit aktive valg og bekræftelse. Personnoter og navnestumper bliver ikke automatisk til fravær. Kontrollér altid type og kilde for rækker til gennemgang. Dubletter springes over; konflikter vises. Manuelle planer og gemte arbejdsregistreringer bliver ikke automatisk erstattet.
 
@@ -114,11 +124,11 @@ For adgang fra tabletten på samme netværk kan PowerShell starte serveren med `
 
 Webappen kan udgives direkte fra repositoryets rod med **Settings → Pages → Deploy from a branch → main → / (root)**. Relative stier understøtter `/Arbejde/`. Kontofunktionen bruger en offentlig Supabase-nøgle til browseren og adgangsregler på serveren. Brug [Supabase-opsætningen](supabase/README.md) ved udgivelse med dit eget projekt.
 
-Når udgivelsen er klar, bruges [appens HTTPS-adresse](https://tobiasmejlvang-afk.github.io/Arbejde/) på begge enheder. Installer den via Edge-/Chrome-menuen på Windows eller **Installer app / Føj til startskærm** i Chrome på Samsung-tablet. Menutekster varierer. ZIP-filen er projektets kildekode.
+Brug [appens HTTPS-adresse](https://tobiasmejlvang-afk.github.io/Arbejde/) på begge enheder. Installer den via Edge-/Chrome-menuen på Windows eller **Installer app / Føj til startskærm** i Chrome på Samsung-tablet. Menutekster varierer. ZIP-filen er projektets kildekode.
 
-Åbn den installerede webapp online første gang, så appen og PDF-læseren kan gemmes til offlinebrug. PDF-tegnkort hentes efter behov og gemmes til senere. HTML-kopien henter PDF-læserens statiske filer fra appudgivelsen, så den kan kræve internet ved PDF-import. Selve PDF-filen behandles på enheden.
+Åbn den installerede webapp online første gang, så appen og PDF-læseren kan gemmes til offlinebrug. PDF-tegnkort hentes efter behov og gemmes til senere. Brug en lokal HTTP-server til den udpakkede app. OCR-ressourcer er inkluderet. Selve PDF-filen behandles på enheden.
 
-Når en opdatering er hentet, tager den over efter lukning af alle Arbejde-faner og appvinduer. Gem eventuelt åbne formularer, luk vinduerne, og åbn appen igen. Ved udgivelse skal cacheversionen og listen over offlinefiler i `sw.js` passe til udgivelsen.
+En ventende opdatering kan aktiveres efter kontrol af åbne faner, igangværende import og timer. Gem eventuelt åbne formularer, luk vinduerne, og åbn appen igen. Ved udgivelse skal cacheversionen og listen over offlinefiler i `sw.js` passe til udgivelsen.
 
 Der er ikke gennemført test på fysiske Windows-/Samsung-enheder.
 
@@ -130,7 +140,9 @@ Løn er estimeret brutto før skat og øvrige fradrag. Ukendte satser starter p�
 | --- | --- |
 | `app.js`, `panels.js`, `experience.js` | Navigation, formularer og visninger |
 | `styles.css`, `brand.css`, `assets/brand/` | Responsivt orange/grafit-design og leveret grafik |
-| `domain.js`, `directory-domain.js`, `directory-ui.js` | Beregninger og lokalt register |
+| `domain.js`, `calendar.js`, `payroll.js`, `payroll-review.js` | Tid, klassifikation, priser, opsparinger og kontrol |
+| `payroll-ui.js`, `entry-batch.js` | Lønværktøjer og registrering af flere datoer |
+| `directory-domain.js`, `directory-ui.js` | Lokalt register |
 | `pdf-reader.js`, `assets/pdfjs/` | Lokal PDF.js-læser med worker, tegnkort, fontdata og licenser |
 | `schedule-parser.js`, `schedule-domain.js`, `schedule-import-ui.js` | Genkendelse, kontrol og import af arbejdsplaner |
 | `data-store.js` | Beskyttet lagring, gendannelse og kontrol af ændringer fra andre faner |
@@ -140,4 +152,4 @@ Løn er estimeret brutto før skat og øvrige fradrag. Ukendte satser starter p�
 
 Inter Variable 4.1 ligger lokalt i `assets/fonts/InterVariable.woff2`, vægte 100–900, med [OFL-licens](assets/fonts/Inter-OFL.txt) fra [det officielle Inter-projekt](https://github.com/rsms/inter/tree/v4.1). Mozilla PDF.js 6.4.299 er leveret uændret under Apache-2.0; se [runtime og proveniens](assets/pdfjs/README.md).
 
-Lokalserveren bruger en Content Security Policy uden inline scripts eller `eval`. GitHub Pages understøtter ikke projektets egne HTTP-overskrifter. Private registre, PDF-filer og hemmeligheder skal holdes uden for den offentlige kildekode og offentlige udgivelser.
+Lokalserverens sikkerhedspolitik tillader WebAssembly til OCR. GitHub Pages understøtter ikke projektets egne HTTP-overskrifter. Private registre, PDF-filer og hemmeligheder skal holdes uden for den offentlige kildekode og offentlige udgivelser.

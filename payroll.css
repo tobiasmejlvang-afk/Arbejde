@@ -1,0 +1,46 @@
+.pay-tabs,.pay-actions,.pay-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pay-head{justify-content:space-between;margin-bottom:12px}
+.pay-tabs{margin:0 0 22px;gap:6px;border-bottom:1px solid var(--border);padding-bottom:12px}
+.pay-tabs .button,.pay-actions .button,.pay-card .button{min-height:44px;white-space:normal;height:auto}
+.pay-tabs .button{font-size:.92rem;padding:10px 13px}
+.pay-tabs .button[aria-current]{background:var(--accent);color:#1b1610}
+.pay-card{min-width:0;padding:clamp(16px,2.4vw,30px);margin:0 0 20px;overflow-wrap:anywhere}
+.pay-card p,.pay-card form,.pay-card .field,.pay-card .button,.pay-card h3{margin-block:8px}
+.pay-card h2,.pay-card h3,.pay-card summary,.pay-card strong{color:var(--text)}
+.pay-card h3{font-size:1.04rem}
+.pay-card .pay-title{font-size:1.15rem;font-weight:650;color:var(--accent)}
+.pay-grid,.pay-timeline{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,285px),1fr));column-gap:28px;row-gap:6px;margin-block:16px}
+.pay-grid>*,.pay-card .field,.pay-card form,.pay-head>*,.pay-actions,.pay-timeline>*{min-width:0;max-width:100%}
+.pay-pair,.pay-detail summary{display:flex;gap:10px;justify-content:space-between;align-items:baseline;flex-wrap:wrap;min-height:44px;padding:10px 0}
+.pay-pair{border-bottom:1px solid var(--border);font-size:.95rem;color:var(--muted)}
+.pay-pair strong,.pay-detail summary b{margin-left:auto;text-align:right;font-variant-numeric:tabular-nums}
+.pay-detail{border-top:1px solid var(--border);padding:4px 0}
+.pay-detail summary{cursor:pointer;list-style:none;font-weight:600;align-items:center}
+.pay-detail summary:before{content:'›';font-size:1.4rem;line-height:1;color:var(--accent)}
+.pay-detail[open] summary:before{transform:rotate(90deg)}
+.pay-detail summary:focus-visible{outline:2px solid var(--accent)}
+.pay-detail small,.pay-card small{display:block;color:var(--muted);font-weight:450}
+.pay-event{margin-top:16px;padding:16px;border:1px solid var(--border);border-radius:14px}
+.pay-message{padding:10px 14px;border-left:3px solid var(--accent);background:var(--panel-2);border-radius:0 8px 8px 0}
+.pay-block{display:grid;gap:4px;border-left:5px solid var(--green);padding:10px 14px;background:var(--panel-2);border-radius:8px}
+.pay-block.tier1{border-color:var(--amber)}
+.pay-block.tier2{border-color:var(--accent)}
+.pay-block span{font-size:.9rem}
+.pay-card input,.pay-card select{min-height:44px;min-width:0;width:100%;max-width:100%}
+.pay-card input[type=checkbox]{width:21px;flex:0 0 21px}
+.pay-card .field{max-width:100%}
+.pay-card .check-field{display:flex;gap:10px;align-items:center}
+.pay-alert{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between;border:1px solid var(--accent);border-radius:14px;padding:12px 16px;margin-bottom:20px;overflow-wrap:anywhere}
+.calendar-cell .pay-holiday,.calendar-cell .pay-week{display:block;font-size:.75rem;line-height:1.25;color:var(--amber);overflow-wrap:anywhere}
+.calendar-cell .pay-week{color:var(--muted)}
+.pay-unknown{max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;color:var(--muted)}
+@media(max-width:600px){
+  .pay-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pay-tabs .button{padding:10px 6px;font-size:.87rem;line-height:1.3}
+  .pay-detail summary span{flex:1}
+  .pay-head .button,.pay-actions{flex:1 1 auto}
+  .pay-card h2{font-size:1.24rem}
+  .pay-card .button{font-size:.9rem;padding-inline:12px}
+  .pay-grid .field{margin-block:3px}
+  .pay-event{padding:12px}
+}

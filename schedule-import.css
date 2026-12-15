@@ -64,3 +64,22 @@
     min-width: 0;
   }
 }
+
+.schedule-ocr { margin: 18px 0 8px; max-width: 470px; }
+.schedule-ocr select { width: 100%; min-height: 46px; }
+.schedule-period-intro { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px; padding:22px; margin-bottom:22px; }
+.schedule-period-intro > div { flex:1 1 270px; min-width:0; }
+.schedule-period-intro h2 { font-size:1.12rem; margin:0 0 6px; }
+.schedule-period-intro p { margin:0; }
+.schedule-period-day { border:1px solid #494b4f; margin:20px 0; padding:14px; border-radius:14px; min-width:0; }
+.schedule-period-day legend { color:#ffb471; padding:0 6px; font-size:.88rem; font-weight:650; max-width:100%; overflow-wrap:anywhere; }
+.schedule-period-day input, .schedule-period-day select { width:100%; min-width:0; min-height:44px; }
+.schedule-period-day .schedule-error { margin:12px 0 0; }
+.schedule-period-types, .schedule-period-times { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr)); gap:12px; }
+.schedule-period-times { grid-template-columns:repeat(auto-fit,minmax(min(100%,115px),1fr)); margin-top:12px; }
+.schedule-period-day [hidden] { display:none; }
+@media (max-width:600px) {
+  .schedule-period-intro { padding:18px; }
+  .schedule-period-day { padding:10px; }
+  .schedule-period-intro .button { width:100%; min-height:46px; }
+}

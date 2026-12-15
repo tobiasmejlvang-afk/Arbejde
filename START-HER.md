@@ -1,14 +1,16 @@
+Se også [brugervejledningen til 3.5.3](USER-GUIDE.md) og [sikker opgradering](MIGRATION-3.5.3.md).
+
 # Start her · Arbejde 3
 
 ## 1. Gør dit job klar
 
-Åbn **Job & kontrakt**, vælg din arbejdsuge, og udfyld satserne fra kontrakten. Udfyld begge overarbejdssatser som fulde beløb pr. time, hvis din kontrakt bruger to satser. Tilføj eventuelt dit private vogn-/kollegaregister under **Vogn & kollegaer**. Ukendte lønsatser giver ikke et færdigt lønestimat.
+Åbn **Job & kontrakt**, vælg din arbejdsuge, og udfyld satserne fra kontrakten. Vælg først, om overarbejde er angivet som tillæg eller fuld timeløn. Indtast så de to satser i samme format. Tilføj eventuelt dit private vogn-/kollegaregister under **Vogn & kollegaer**. Ukendte lønsatser giver ikke et færdigt lønestimat.
 
-Har du en privat Arbejde-lønprofil, skal du åbne **Job & kontrakt → Importér lønprofil**, vælge JSON-filen og udpege dit eksisterende job. Tryk **Gennemgå vilkår**, sammenlign værdierne og vælg **Gem lønvilkår**. Appen beholder jobbets registreringer og genberegner deres lønoverslag med de importerede vilkår. En eventuel note med daterede saldi vises i kontraktnoterne.
+Har du en privat Arbejde-lønprofil, skal du åbne **Job & kontrakt → Importér lønprofil**, vælge JSON-filen og udpege dit eksisterende job. Tryk **Gennemgå vilkår**, sammenlign værdierne og vælg **Gem lønvilkår**. Kontrollér virkningsdatoen. En ændring kan påvirke tidligere beregninger fra og med den valgte dato. En eventuel note med daterede saldi vises i kontraktnoterne.
 
 ## 2. Hent din arbejdsplan ind
 
-Åbn **Kalender → Importér arbejdsplan**. Brug **Vælg kalenderfil (JSON)** til en Arbejde-kalenderfil for én person eller **Vælg PDF-filer** til ugeplaner med tekstlag. Appen læser filerne på din enhed.
+Åbn **Kalender → Importér arbejdsplan**. Brug **Vælg kalenderfil (JSON)** til en Arbejde-kalenderfil for én person eller **Vælg PDF-filer** til ugeplaner med tekstlag eller scanninger. Appen læser filerne på din enhed.
 
 Vælg det job, vagterne hører til. Ved PDF-import vælger du også **én person eller én vogn** og bruger **Kontrollér / ret** ved usikre rækker. Gennemgå datoer, navne, vognnumre og eventuelle tider. Rækker med flere mulige navne i kalenderfilen er fravalgt, indtil du vælger og bekræfter dem. Tryk **Tilføj vagter**, når du har gennemgået udvalget.
 

@@ -20,22 +20,35 @@ export function createTimerController({key=TIMER_KEY,onChange=()=>{},onError=()=
     current=timer;dirty=true;
     try{const raw=timer?JSON.stringify(timer):null;if(raw)localStorage.setItem(key,raw);else localStorage.removeItem(key);observedRaw=raw;dirty=false;blocked=false;}
     catch{onError('Timerændringen er kun i hukommelsen. Registrér arbejdsdagen, før du lukker appen.');}
-    onChange();return current?{...current}:null;
+    onChange();return snapshot();
   }
   function fresh(expectedId){
     load();if(blocked)throw Error('Den gemte timer kunne ikke læses. Brug manuel registrering, og kontrollér browserens lager.');
     if(expectedId&&current?.id!==expectedId){onChange();throw Error('Timeren er ændret i en anden fane. Kontrollér den aktuelle arbejdsdag.');}
     return current;
   }
-  function updateCounters(){if(!current||typeof document==='undefined')return;document.querySelectorAll('[data-timer-elapsed]').forEach(node=>node.textContent=formatTimerElapsed(timerElapsedMs(current)));document.querySelectorAll('[data-timer-pause]').forEach(node=>node.textContent=Math.round(timerPauseMs(current)/60000)+' min.');}
+  let estimate,estimatedMinute;
+  const snapshot=()=>current?validateTimer(current).timer:null;
+  function updateCounters(){
+    if(!current||typeof document==='undefined')return;
+    const now=Date.now();
+    document.querySelectorAll('[data-timer-elapsed]').forEach(node=>node.textContent=formatTimerElapsed(timerElapsedMs(current,now)));
+    document.querySelectorAll('[data-timer-pause]').forEach(node=>node.textContent=Math.round(timerPauseMs(current,now)/60000)+' min.');
+    const minute=Math.floor(now/60000), node=document.querySelector?.('[data-timer-estimate]');
+    if (node && estimate && minute!==estimatedMinute) {
+      estimatedMinute=minute;
+      node.textContent=estimate(snapshot(),now);
+    }
+  }
   load();
   const onStorage=event=>{if(event.key===key||event.key===null){load();onChange();}};
   if(typeof window!=='undefined')window.addEventListener('storage',onStorage);
   return {
-    snapshot:()=>current?{...current}:null,
+    snapshot,
+    onEstimate(callback){estimate=callback;estimatedMinute=undefined;},
     start(meta){fresh();if(current)throw Error('Der er allerede en arbejdsdag i timeren. Afslut den først.');return store(startTimer(meta));},
     pause(){return store(pauseTimer(fresh(current?.id)));},resume(){return store(resumeTimer(fresh(current?.id)));},stop(){return store(stopTimer(fresh(current?.id)));},
-    preset(){return timerEntryPreset(fresh(current?.id));},
+    preset(){return timerEntryPreset(fresh(current?.id),{adjustDST:true});},
     clear(id=current?.id){fresh(id);if(id&&current?.id===id)store(null);},
     reconcile(entries){load();if(blocked)return;if(current&&entries.some(e=>e.timerId===current.id)){try{if(localStorage.getItem(key)!==observedRaw){load();return;}}catch{return;}current=null;dirty=true;try{localStorage.removeItem(key);observedRaw=null;dirty=false;}catch{}}},
     attach(){updateCounters();if(interval===null&&typeof setInterval==='function'){interval=setInterval(updateCounters,1000);interval?.unref?.();}},
