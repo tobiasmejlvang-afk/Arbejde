@@ -70,3 +70,11 @@ Registreringer kan redigeres og slettes. Overblik, kalender og arbejdsliste brug
 5. **Pauser og kilder.** Betalt pause medregnes i den lønnede varighed. Ubetalt pause trækkes fra én gang. Flere placerede pauser må ikke overlappe. Timemap-registreret nettotid er autoritativ ved uændrede tider. Ændring af dato, job, start, slut eller pause frigør kildevarigheden. Vogn og tur stammer fra plan eller faktisk registrering.
 6. **Plan versus tømning.** En flyttet tømmedag beskriver et forhold for borgerne. Den oprindelige tømmedag er aldrig normal arbejdsdato i lønmotoren. En ubemandet kalenderoplysning må ikke medføre prognose, løn, ugefri, forventet fremmøde eller automatisk skift af ruteuger.
 7. **Profil og tillæg.** Se [motorens beregningsrækkefølge](PAYROLL-RULES.md) for virkningstidspunkt, prioritet, tilkald, særlige dage og afrunding. Aftaleoversigten i [ATL-2027-2028.md](ATL-2027-2028.md) aktiverer ingen rettigheder.
+
+## Uge 53 og flyttede løndage
+
+Kalenderens ugenummer og ugeår følger ISO 8601. Uge 53 i 2026 løber fra mandag den 28. december til søndag den 3. januar 2027. Uge 1 begynder mandag den 4. januar.
+
+En rute hver anden uge bevarer en afstand på 14 dage. En lige rute i 2026 følger uge 52 og dernæst uge 1 i 2027. En ulige rute følger uge 53 og dernæst uge 2. Den gemte indstilling fortolkes med 2026 som reference for fremskrivning. Tidligere år, uger med fast ugentlig kørsel og konkrete datoplaner omskrives ikke. Ved nye ruter omregnes det valgte ugeår til samme rytme.
+
+14-dagesløn følger en fast optjeningsdato. Uge 53 kræver ingen ændring af ankeret. For et 14-dagesjob med NVF eller Lemvig Beton i navn eller arbejdsgiver og ordinær løn den 24. december 2026 er den forventede løndag den 23. december 2026. Det er en brugeroplyst engangsdato. Et manuelt valg på jobbet har forrang. Datoen ændrer hverken optjeningsperioden, senere løndage, satser, gemte lønsedler eller arbejdstimer. Andre job følger deres egne vilkår.

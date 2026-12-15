@@ -69,7 +69,7 @@ export function demoState() {
   return state;
 }
 
-export function payPeriod(job, date = todayISO()) {
+function ordinaryPeriod(job, date) {
   if (job.periodType === '14days') {
     const anchor = validDate(job.periodAnchor) ? job.periodAnchor : weekStart(date);
     const start = addDays(anchor, Math.floor((stamp(date) - stamp(anchor)) / DAY / 14) * 14);
@@ -79,6 +79,34 @@ export function payPeriod(job, date = todayISO()) {
   const {start, end} = monthRange(date);
   const payday = `${start.slice(0, 8)}${String(Math.max(1, Math.min(Number(job.payday) || 31, Number(end.slice(-2))))).padStart(2, '0')}`;
   return {start, end, payday, label: new Intl.DateTimeFormat('da-DK', {month: 'long', year: 'numeric', timeZone: 'UTC'}).format(new Date(stamp(date)))};
+}
+
+// A moved transfer never becomes an anchor. This preserves the pay cycle
+// across Christmas, calendar years and ISO week 53.
+export function payPeriod(job, date=todayISO()) {
+  const period=ordinaryPeriod(job,date);
+  const original=period.payday;
+  const manual=job.payroll?.paydays?.find(p=>p.from===original && p.start===period.start);
+  const christmas=job.periodType==='14days' && original==='2026-12-24' &&
+    /\bnvf\b|\blemvig\s+beton\b/i.test([job.name,job.employer].join(' '));
+  const payday=manual?.to ?? (christmas?'2026-12-23':original);
+  return payday===original?period:{...period,payday,ordinaryPayday:original,
+    paydayNote:manual?'Flyttet på jobbet':'Fremrykket på grund af jul'};
+}
+
+// Include the maximum configured offset and the six-day window on either side.
+// Iterating period boundaries avoids omissions for months split by a transfer.
+export function paydaysBetween(job,from,to){
+  if(!validDate(from)||!validDate(to)||from>to)return [];
+  const periods=[],last=addDays(to,6);
+  for(let d=addDays(from,-66);d<=last;){
+    const p=payPeriod(job,d);
+    if(p.payday>=from&&p.payday<=to)periods.push(p);
+    const next=addDays(p.end,1);
+    if(next<=d)break;
+    d=next;
+  }
+  return periods;
 }
 
 export function isPlannedRestDay(state, jobId, date) {
@@ -256,6 +284,7 @@ export function calculateAll(state) {
   const restIndex=new Set(restPlans.filter(p=>p.date).map(p=>p.jobId+'/'+p.date));
   const workingState={...state,plans:restPlans.filter(p=>!p.date),restIndex,jobsById:jobs};
   const sorted = [...state.entries].sort((a, b) => a.date.localeCompare(b.date) || (a.start || '').localeCompare(b.start || '') || a.id.localeCompare(b.id));
+  const absences=new Map(sorted.filter(e=>e.type!=='work').map(e=>[e.id,e]));
   const days = new Map();
   const weekDays = new Map();
   for (const entry of sorted) {
@@ -306,6 +335,9 @@ export function calculateAll(state) {
       const automaticTier2 = restAllocation && restRule === 'tier2' ? overtime : timed?.buckets.tier2 ?? 0;
       const tier2 = Math.min(override ? requestedTier2 : atl ? automaticTier2 : 0, overtime);
       const warnings = [];
+      const previousAbsence=absences.get(entry.legacyAbsenceId);
+      if(previousAbsence?.jobId===entry.jobId && previousAbsence.date===group.date)
+        warnings.push('Tidligere fravær og vagt deler normaldato. Begge registreringer er bevaret. Kontrollér dato og løn manuelt.');
       if(entry.overtimeMode==='manual'&&atl&&Math.abs(tier2-Math.min(automaticTier2,overtime))>1e-8)warnings.push('Manuel fordeling afviger fra automatikken. Automatisk sats 2 er '+hours(Math.min(automaticTier2,overtime)/60)+' t.');
       if(entry.dstMinutes)warnings.push('Uret blev stillet om. Betalt varighed er korrigeret med '+entry.dstMinutes+' minutter. Kontrollér tidsbestemte tillæg.');
       const fullyClassified = timed && !positiveRemainder(actual - timed.buckets.tier2);
@@ -442,6 +474,7 @@ export function validateEntry(entry, state, skipConflicts = false) {
   const job = state.jobs.find(item => item.id === entry.jobId);
   if (!job) errors.push('Vælg et eksisterende job.');
   if (!ENTRY_TYPES.includes(entry.type)) errors.push('Vælg en gyldig registreringstype.');
+  if(own(entry,'legacyAbsenceId')&&(entry.type!=='work'||typeof entry.legacyAbsenceId!=='string'||!entry.legacyAbsenceId))errors.push('Ugyldig henvisning til tidligere fravær.');
   if(own(entry,'restMode')&&!['auto','rest','normal'].includes(entry.restMode))errors.push('Ugyldig fridagsstatus.');
   if(own(entry,'overtimeMode')&&(!['auto','manual'].includes(entry.overtimeMode)||(entry.overtimeMode==='manual'&&!own(entry,'overtimeTier2Minutes'))))errors.push('Vælg en gyldig fordeling af overarbejde.');
   for(const key of ['paidBreak','callout'])if(own(entry,key)&&typeof entry[key]!=='boolean')errors.push('Ugyldig pause eller tilkald.');
@@ -528,7 +561,7 @@ export function validateEntry(entry, state, skipConflicts = false) {
 // Import only recognized keys and primitives. Unknown keys are rejected, including
 // prototype-like names, so backups cannot smuggle unrelated application state.
 const JOB_KEYS = ['payroll','id', 'name', 'employer', 'role', 'employment', 'startDate', 'scheme', 'weekdayHours', 'fridayHours', 'hourlyRate', 'overtimeRate', 'overtimeRate2', 'overtimeRateType', 'restDayOvertimeRule', 'overtimeRule', 'normalStart', 'normalEnd', 'periodType', 'periodAnchor', 'payday', 'paydayOffset', 'pensionEmployee', 'pensionEmployer', 'pensionBase', 'holidayPercent', 'choicePercent', 'holidayDays', 'freeHolidayDays', 'sickPayPercent', 'notes'];
-const ENTRY_KEYS = ['paidBreak','breaks','overtimeMode','restMode','dstMinutes','callout','id', 'date', 'jobId', 'type', 'scheme', 'start', 'end', 'normalDate', 'normalStart', 'normalEnd', 'breakMinutes', 'breakStart', 'vehicle', 'route', 'crew', 'driver', 'colleague', 'planId', 'timerId', 'empties', 'waste', 'extras', 'notes', 'restDay', 'photos', 'overtimeTier2Minutes', 'overtimeBasis', 'recordedWorkMinutes', 'workTimeSource'];
+const ENTRY_KEYS = ['legacyAbsenceId','paidBreak','breaks','overtimeMode','restMode','dstMinutes','callout','id', 'date', 'jobId', 'type', 'scheme', 'start', 'end', 'normalDate', 'normalStart', 'normalEnd', 'breakMinutes', 'breakStart', 'vehicle', 'route', 'crew', 'driver', 'colleague', 'planId', 'timerId', 'empties', 'waste', 'extras', 'notes', 'restDay', 'photos', 'overtimeTier2Minutes', 'overtimeBasis', 'recordedWorkMinutes', 'workTimeSource'];
 const EXTRA_KEYS = ['id', 'kind', 'task', 'minutes', 'vehicle', 'forVehicle', 'from', 'to', 'address', 'waste', 'container', 'paidOvertime'];
 const PLAN_KEYS = ['originalCollectionDate','breakMinutes','id', 'date', 'from', 'to', 'weekdays', 'jobId', 'scheme', 'title', 'start', 'end', 'vehicle', 'route', 'notes', 'driver', 'colleague', 'crew', 'people', 'kind', 'source', 'restDay'];
 const PLAN_SOURCE_KEYS = ['type', 'fileName', 'fileHash', 'page', 'row', 'importedAt', 'week', 'year'];
@@ -585,6 +618,7 @@ export function validateState(data) {
   const timerIds = data.entries.map(entry => entry.timerId).filter(value => typeof value === 'string' && value);
   if (new Set(timerIds).size !== timerIds.length) errors.push('Den samme tidsmåling må kun gemmes én gang.');
   // Batch imports use indexed conflict checks, not a quadratic scan of all entries.
+  const legacyLinks = new Map();
   const dateGroups = new Map(), jobIntervals = new Map(), normalGroups = new Map();
   const jobsById = new Map(data.jobs.map(job => [job.id, job]));
   for (const entry of data.entries) {
@@ -611,7 +645,20 @@ export function validateState(data) {
     if (new Set(group.filter(hasNormalHours).map(entry => `${entry.normalStart}/${entry.normalEnd}`)).size > 1) errors.push('Delte vagter med samme normale vagt skal have samme normale start- og sluttid.');
   }
   for (const group of dateGroups.values()) if (group.length > 1) {
-    if (group.some(entry => entry.type !== 'work')) errors.push('Backuppen har flere registreringer på en fraværsdag for samme job.');
+    // 3.5.2 accepted shifts on a different physical day from the absence.
+    // Preserve only that pair. The interval sweep below still rejects overlap,
+    // and validateEntry continues to reject new normal-day conflicts.
+    const absent=group.filter(e=>e.type!=='work');
+    if (absent.length) {
+      const shifts=group.filter(e=>e.type==='work');
+      const prior=absent[0];
+      if(absent.length===1 && shifts.every(e=>e.date!==prior.date &&
+          (data.schemaVersion===undefined || e.legacyAbsenceId===prior.id))){
+        for(const e of shifts) legacyLinks.set(e.id,prior.id);
+        continue; // normalGroups already checked the split shifts above.
+      }
+      errors.push('Backuppen har flere registreringer på en fraværsdag for samme job.');
+    }
     const job = data.jobs.find(item => item.id === group[0].jobId);
     if (new Set(group.map(entry => entry.scheme || job?.scheme)).size > 1) errors.push('Vagter på samme dato skal have samme arbejdsuge.');
     if (new Set(group.filter(entry => entry.type === 'work').map(entry => isRestDay(entry, data))).size > 1) errors.push('Vagter på samme dato skal have samme hviledagsmarkering.');
@@ -726,5 +773,10 @@ export function validateState(data) {
       else centres = {wasteCentres: result.centres};
     }
   }
-  return {ok: errors.length === 0, errors: [...new Set(errors)], state: errors.length ? null : {...JSON.parse(JSON.stringify(data)), directory, ...centres}};
+  if(errors.length)return {ok:false,errors:[...new Set(errors)],state:null};
+  const state={...JSON.parse(JSON.stringify(data)),directory,...centres};
+  if(legacyLinks.size)for(const e of state.entries){
+    if(legacyLinks.has(e.id))e.legacyAbsenceId=legacyLinks.get(e.id);
+  }
+  return {ok:true,errors:[],state};
 }

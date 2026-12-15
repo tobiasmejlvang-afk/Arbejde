@@ -20,6 +20,12 @@ Brug **Importér vagtplan → Flyttede tømninger** til en JSON-fil med kommunen
 
 Når den endelige køreplan foreligger, kan du importere PDF-filen eller oprette en særlig arbejdsperiode. Gennemgå medarbejdermatch, ugenumre, vagttider, ugefri og arbejdsordning. Se [vejledningen til arbejdsplaner](PLANER.md). Arbejde registreres særskilt. Hvis du faktisk har kørt samme tider 19.–23. december, giver **Alle kalenderdage** fem datoer. Brug kun denne registrering efter arbejdet.
 
+## Uger og løn omkring årsskiftet
+
+Kalenderen viser ugenummeret til venstre for hver række. Den 1.–3. januar 2027 hører stadig til uge 53 i 2026. Ruter med 14 dages mellemrum fortsætter automatisk. Ved oprettelse i **Ruteplan** vælger du det år, som lige eller ulige uge henviser til. Du behøver ikke bytte om på gemte ruter.
+
+Se **Løn → Lønkalender → Lønningsdage**. Du kan se optjeningsperioden, ugen og den forventede udbetaling. For NVF-job med ordinær 14-dagesløn den 24. december 2026 viser appen 23. december. Jobbet genkendes på NVF eller Lemvig Beton i navn eller arbejdsgiver. Ved et andet jobnavn kan du vælge **Ret løndag** på den enkelte udbetaling. Du kan flytte dagen op til seks dage i hver retning uden at forskyde næste lønperiode. Vælg den ordinære dato for at tilbageføre en flytning.
+
 ## Vælg de rigtige aftaler
 
 - **Job & kontrakt** indeholder grundvilkårene. Kontrollér især, om overtidssatser er tillæg eller fulde timelønninger. Brug en kendt optjeningsperiode fra lønsedlen til at indstille 14-dagesløn.

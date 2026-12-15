@@ -1,6 +1,7 @@
 import {classifyDay} from './calendar.js';
+import {cycleHelp,routeCycleLabel,routeParity,routeYear} from './route-cycle.js';
 import {checkFields,retainHistory,effectiveJob} from './payroll.js';
-import { defaultJob, defaultPreferences, uid, todayISO, addDays, payPeriod, money, hours, summarize, validateState, WASTE_TYPES } from './domain.js';
+import { defaultJob, defaultPreferences, uid, todayISO, addDays, payPeriod, paydaysBetween, money, hours, summarize, validateState, WASTE_TYPES } from './domain.js';
 import { entryForPlan, plannedRestDay } from './daily-tools.js';
 
 const typeLabels = { work: 'Arbejdsdag', sick: 'Sygdom', off: 'Fridag', holiday: 'Ferie', freeHoliday: 'Feriefridag', absence: 'Fravær' };
@@ -166,15 +167,10 @@ function calendarEntryChip(ctx, entry, calculation) {
 function paydaysIn(ctx, from, to) {
   const result = new Map();
   for (const job of ctx.state.jobs) {
-    const found = new Set();
-    // A payday can follow its pay period, so inspect preceding periods as well.
-    for (let date = addDays(from, -75); date <= to; date = addDays(date, 7)) {
-      const period = payPeriod(job, date);
-      if (period?.payday && period.payday >= from && period.payday <= to && !found.has(period.payday)) {
-        found.add(period.payday);
-        if (!result.has(period.payday)) result.set(period.payday, []);
-        result.get(period.payday).push(job);
-      }
+    for(const period of paydaysBetween(job,from,to)){
+      if(!result.has(period.payday))result.set(period.payday,[]);
+      const note=period.ordinaryPayday?' · '+period.paydayNote+' fra '+dateText(period.ordinaryPayday):'';
+      result.get(period.payday).push({name:job.name,note});
     }
   }
   return result;
@@ -198,17 +194,20 @@ export function renderCalendar(ctx) {
     <section class="card calendar-surface"><div class="calendar-monthbar"><div class="calendar-month-title"><span class="surface-label">DIN MÅNED</span><h2>${attr(ctx, monthLabel)}</h2></div><div class="calendar-toolbar-meta"><span class="badge">${monthEntries} registreringer</span><div class="month-navigation"><button class="icon-button" aria-label="Forrige måned" data-panel-action="prev-month">‹</button><button class="button secondary" data-panel-action="current-month">I dag</button><button class="icon-button" aria-label="Næste måned" data-panel-action="next-month">›</button></div></div></div>
     <div class="calendar-quick-actions"><div class="segmented" role="group" aria-label="Handling ved tryk på en kalenderdato"><button type="button" data-panel-action="calendar-work-mode" aria-pressed="${ui.calendarMode === 'work'}" class="${ui.calendarMode === 'work' ? 'active' : ''}">Registrér dag</button><button type="button" data-panel-action="calendar-off-mode" aria-pressed="${ui.calendarMode === 'weeklyOff'}" class="${ui.calendarMode === 'weeklyOff' ? 'active' : ''}">Ugentlig fridag</button></div><p class="muted">${ui.calendarMode === 'weeklyOff' ? 'Tryk på datoen for din fridag i en 3- eller 4-dages uge.' : 'Tryk på datoen for at registrere arbejde eller fravær.'}</p></div>
     <div class="calendar-legend"><span><i class="legend-dot"></i>Registreret arbejde</span><span><i class="legend-dot plan-dot"></i>Arbejdsplan</span><span><i class="legend-dot absence-dot"></i>Fravær & fri</span><span><i class="legend-dot payday-dot"></i>Løndag</span></div>
-    <div class="calendar-scroll"><div class="calendar-weekdays">${weekdays.map(day => `<span>${day.slice(0, 3)}</span>`).join('')}</div><div class="calendar-grid">${Array.from({ length: 42 }, (_, index) => {
+    <div class="calendar-scroll calendar-with-weeks"><div class="calendar-weekdays"><span class="calendar-week-label">Uge</span>${weekdays.map(day => `<span>${day.slice(0, 3)}</span>`).join('')}</div><div class="calendar-grid">${Array.from({ length: 42 }, (_, index) => {
       const date = addDays(first, index);
       const day=classifyDay(date,ctx.job||ctx.state.jobs[0]);
       const entries = byDate.get(date) || [];
       const plans = plansOn(ctx, date).filter(plan => plan.restDay || plan.source?.type === 'calendar' || !entries.some(entry => entryMatchesPlan(entry, plan, date)));
       const dailyPaydays = paydays.get(date) || [];
       const outside = date.slice(0, 7) !== monthISO.slice(0, 7);
-      return `<div class="calendar-cell${outside ? ' outside' : ''}${date === todayISO() ? ' today' : ''}"><button class="calendar-day-number" data-panel-action="calendar-add" data-date="${date}" aria-label="${ui.calendarMode === 'weeklyOff' ? 'Markér ugentlig fridag' : 'Registrer'} ${attr(ctx, dateText(date))}">${safeDate(date).getDate()}</button>
-        ${index%7===0?`<span class="pay-week">Uge ${day.week}</span>`:''}
+      const weekLabel = `Uge ${day.week} i ${day.weekYear}`;
+      const weekNumber = day.weekday === 1
+        ? `<span class="calendar-week-number" title="${weekLabel}"><span class="sr-only">Uge </span>${day.week}<span class="sr-only"> i ${day.weekYear}</span></span>`
+        : '';
+      return `${weekNumber}<div class="calendar-cell${outside ? ' outside' : ''}${date === todayISO() ? ' today' : ''}"><button class="calendar-day-number" data-panel-action="calendar-add" data-date="${date}" aria-label="${ui.calendarMode === 'weeklyOff' ? 'Markér ugentlig fridag' : 'Registrer'} ${attr(ctx, dateText(date))}, ${weekLabel}">${safeDate(date).getDate()}</button>
         ${day.official||day.mark||day.local?`<span class="pay-holiday">${attr(ctx,day.label)}</span>`:''}
-        ${dailyPaydays.map(job => `<span class="calendar-chip calendar-payday" title="${attr(ctx, `Løndag · ${job.name}`)}"><span class="calendar-chip-detail">Lønudbetaling</span><span class="calendar-chip-compact">Løn</span></span>`).join('')}
+        ${dailyPaydays.map(job => `<span class="calendar-chip calendar-payday" title="${attr(ctx, `Løndag · ${job.name}${job.note}`)}"><span class="calendar-chip-detail">Lønudbetaling</span><span class="calendar-chip-compact">Løn</span></span>`).join('')}
         ${entries.map(entry => calendarEntryChip(ctx, entry, calcMap.get(entry.id))).join('')}
         ${plans.map(plan => calendarPlanChip(ctx, plan, date)).join('')}
       </div>`;
@@ -284,7 +283,7 @@ function settingsDefaults(ctx) {
 }
 
 function routeScheduleLabel(route) {
-  return `${weekdays[route.weekday - 1]} · ${routeParities[route.weekParity]}`;
+  return `${weekdays[route.weekday - 1]} · ${routeCycleLabel(route.weekParity,routeYear(todayISO()))}`;
 }
 
 function renderRouteTemplates(ctx) {
@@ -296,7 +295,7 @@ function renderRouteTemplates(ctx) {
     const details = [routeScheduleLabel(route), route.vehicle, `${route.empties.toLocaleString('da-DK')} tømninger`, route.waste.join(', ')].filter(Boolean);
     return `<li><div class="route-template-copy"><strong>${label}</strong>${route.id === defaultRouteId ? ' <span class="badge">Standard</span>' : ''}<p class="muted small">${attr(ctx, details.join(' · '))}</p></div><div class="row-actions"><button type="button" class="button subtle" data-panel-action="edit-route-template" data-id="${id}" aria-label="Ret rute ${label}">Ret</button><button type="button" class="button subtle danger" data-panel-action="delete-route-template" data-id="${id}" aria-label="Slet rute ${label}">Slet</button></div></li>`;
   });
-  return `<section class="card settings-section settings-quick-card route-template-card full"><div class="settings-section-head panel-head"><div class="panel-title-group">${brandIcon('vehicle', 'panel-icon', 48)}<div><span class="surface-label">RUTEPLAN</span><h2>Gemte ruter</h2></div></div><button type="button" class="button secondary" data-panel-action="new-route-template">+ Opret rute</button></div><p class="settings-copy muted">Gem vogn, affaldstyper og antal tømninger for en fast ugedag. Vælg, om ruten kører hver uge eller skifter mellem lige og ulige uger.</p>${list.length ? `<ul class="settings-list">${list.join('')}</ul>` : '<div class="empty-state compact"><p>Du har endnu ingen gemte ruter.</p></div>'}</section>`;
+  return `<section class="card settings-section settings-quick-card route-template-card full"><div class="settings-section-head panel-head"><div class="panel-title-group">${brandIcon('vehicle', 'panel-icon', 48)}<div><span class="surface-label">RUTEPLAN</span><h2>Gemte ruter</h2></div></div><button type="button" class="button secondary" data-panel-action="new-route-template">+ Opret rute</button></div><p class="settings-copy muted">Gem vogn, affaldstyper og antal tømninger for en fast ugedag. ${cycleHelp}</p>${list.length ? `<ul class="settings-list">${list.join('')}</ul>` : '<div class="empty-state compact"><p>Du har endnu ingen gemte ruter.</p></div>'}</section>`;
 }
 
 function renderQuickList(ctx, key, title, label, icon) {
@@ -477,11 +476,15 @@ function editRouteTemplate(ctx, id) {
     id: uid(), name: '', weekday: 1, weekParity: 'all', vehicle: '', waste: [], empties: 0
   };
   if (!route) return;
+  const year=routeYear(todayISO());
   const vehicles = [...new Set([...ctx.state.vehicles, ...(ctx.state.directory?.vehicles || []).map(item => item.number)])];
   const html = `<div class="form-grid">
     ${field(ctx, 'Rutenavn / turnummer', 'name', route.name, { required: true, maxLength: 100, full: true, placeholder: 'Fx Rute 12' })}
     ${selectField(ctx, 'Ugedag', 'weekday', route.weekday, weekdays.map((day, index) => [index + 1, day]))}
-    ${selectField(ctx, 'Uger', 'weekParity', route.weekParity, Object.entries(routeParities))}
+    ${selectField(ctx, 'Uger', 'weekParity', routeParity(route.weekParity,year), Object.entries(routeParities))}
+    ${id?`<input type="hidden" name="routeReferenceYear" value="${year}">`:
+      selectField(ctx,'Ugevalg gælder for ISO-året','routeReferenceYear',year,[-1,0,1,2].map(n=>[year+n,year+n]))}
+    <p class="muted field-hint full">${id?`Ugevalget gælder for ${year}. `:''}${cycleHelp}</p>
     ${field(ctx, 'Vogn / arbejdssted', 'vehicle', route.vehicle, { maxLength: 100, list: 'route-template-vehicles' })}
     ${field(ctx, 'Antal tømninger', 'empties', route.empties, { type: 'number', min: 0, max: 100000, step: 1, required: true })}
     <datalist id="route-template-vehicles">${vehicles.map(vehicle => `<option value="${attr(ctx, vehicle)}"></option>`).join('')}</datalist>
@@ -491,7 +494,7 @@ function editRouteTemplate(ctx, id) {
       id: route.id,
       name: String(data.get('name') || '').trim(),
       weekday: Number(data.get('weekday')),
-      weekParity: String(data.get('weekParity') || ''),
+      weekParity: routeParity(String(data.get('weekParity') || ''), Number(data.get('routeReferenceYear') || 2026)),
       vehicle: String(data.get('vehicle') || '').trim(),
       waste: data.getAll('waste'),
       empties: Number(data.get('empties'))

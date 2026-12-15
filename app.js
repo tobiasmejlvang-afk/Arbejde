@@ -8,6 +8,7 @@ import {renderWasteCentres,bindWasteCentres} from './waste-centres-ui.js';
 import {validateDirectory,mergeDirectoryState} from './directory-domain.js';
 import {renderScheduleImport,bindScheduleImport,schedulePending} from './schedule-import-ui.js';
 import {createTimerController} from './timer-controller.js';
+import {routeYear,routeParity,routeDateHint} from './route-cycle.js';
 import {createDataStore} from './data-store.js';
 import {createCloudAccount} from './cloud-account.js';
 import {bindEntryPhotos,copyWorkspacePhotos} from './photos.js';
@@ -197,10 +198,15 @@ function readEntry(form,id,resolveProfile=job=>job){
 }
 function matchingRoutes(date) {
   const thursday = new Date(`${date}T12:00:00Z`);
-  if (!Number.isFinite(thursday.getTime())) return [];
+  if (!Number.isFinite(thursday.getTime()) || thursday.toISOString().slice(0,10)!==date) return [];
   const weekday = thursday.getUTCDay() || 7;
   thursday.setUTCDate(thursday.getUTCDate() + 4 - weekday);
-  const week = Math.floor((thursday.getTime() - Date.UTC(thursday.getUTCFullYear(), 0, 1)) / 604800000) + 1;
+  const year = thursday.getUTCFullYear();
+  // Preserve old ISO assignments through 2026. Thereafter use elapsed weeks
+  // from Thursday in even week 52, without resetting the cycle on 1 January.
+  const week = year<=2026
+    ? Math.floor((thursday.getTime() - Date.UTC(year, 0, 1)) / 604800000) + 1
+    : Math.floor((thursday.getTime() - Date.UTC(2026, 11, 24)) / 604800000);
   const parity = week % 2 ? 'odd' : 'even';
   return (state.routeTemplates || []).filter(route => route.weekday === weekday && (route.weekParity === 'all' || route.weekParity === parity));
 }
@@ -216,7 +222,8 @@ function openEntry(id = null, preset = {}) {
   const job = effectiveJob(state.jobs.find(item => item.id === (preset.jobId || existing?.jobId || state.settings.defaultJobId)) || state.jobs[0],existing?.normalDate||existing?.date||preset.date||todayISO());
   const preferences = state.settings.preferences;
   const date = existing?.date || preset.date || todayISO();
-  const defaultRoute = !existing && !preset.route && matchingRoutes(date).find(route => route.id === preferences?.defaultRouteId);
+  const allowDefaultRoute = !existing && !preset.planId && !preset.timerId && !preset.route && !preset.vehicle && !preset.waste && preset.empties==null;
+  const defaultRoute = allowDefaultRoute && matchingRoutes(date).find(route => route.id === preferences?.defaultRouteId);
   const entry = {
     date, jobId: job.id, type: 'work', scheme: job.scheme, restDay: isPlannedRestDay(state,job.id,date),
     start: preferences?.defaultStart ?? '06:00', end: preferences?.defaultEnd ?? '14:00',
@@ -235,6 +242,7 @@ function openEntry(id = null, preset = {}) {
     : (entry.normalStart&&entry.normalEnd&&entry.normalStart!==entry.normalEnd?'fixedSchedule':'actualStart');
   entry.crew = ({alone:'Alene', colleague:'Med kollega', substitute:'Afløser', temp:'Vikar'})[entry.crew] || entry.crew;
   const routeOptions = day => [['', 'Vælg en tur for datoen'], ...matchingRoutes(day).map(route => [route.id, route.name])];
+  const routeSuggestions = day => options([...new Set([...state.routes,...matchingRoutes(day).map(route=>route.name)])].map(value=>[value,value]),'');
   const wasteFields = wastes.map(waste => `<label><input type="checkbox" name="waste" value="${escape(waste)}" ${entry.waste.includes(waste) ? 'checked' : ''}><span>${escape(waste)}</span></label>`).join('');
   const html = `<input type="hidden" name="planId" value="${escape(entry.planId)}">
     <input type="hidden" name="timerId" value="${escape(entry.timerId)}">
@@ -288,6 +296,7 @@ function openEntry(id = null, preset = {}) {
         <div class="form-grid full" data-save-route-settings hidden>
           ${select('routeWeekday', 'Ruten køres på', [1,2,3,4,5,6,7].map((day,index)=>[day,['Mandag','Tirsdag','Onsdag','Torsdag','Fredag','Lørdag','Søndag'][index]]), new Date(`${date}T12:00:00Z`).getUTCDay() || 7, 'disabled')}
           ${select('routeWeekParity', 'Uger', [['all','Hver uge'],['odd','Ulige uger'],['even','Lige uger']], 'all', 'disabled')}
+          <p class="muted field-hint full" data-route-year>${escape(routeDateHint(date))}</p>
           <p class="muted field-hint full">Turens navn, vogn, affaldstyper og antal tømninger gemmes sammen med arbejdsdagen. Ruten kan derefter vælges igen og redigeres i Ruteplan.</p>
         </div>
       </div><div class="extra-section">
@@ -301,7 +310,7 @@ function openEntry(id = null, preset = {}) {
       <p class="muted small full">Sluttid før starttid betyder nattevagt. Ved konflikter gemmes ingen datoer, før du har rettet valget.</p>
     </div>
     <datalist id="vehicle-options">${options(state.vehicles.map(value => [value, value]), '')}</datalist>
-    <datalist id="route-options">${options([...new Set([...state.routes, ...(state.routeTemplates || []).map(route => route.name)])].map(value => [value, value]), '')}</datalist>
+    <datalist id="route-options">${routeSuggestions(date)}</datalist>
     <datalist id="driver-options">${options((state.directory?.people || []).map(person => [person.name, person.name]), '')}</datalist>`;
 
   let photos;
@@ -317,7 +326,7 @@ function openEntry(id = null, preset = {}) {
     if (candidate.type === 'work' && fields.has('saveRouteTemplate')) {
       savedRoute = {
         id: uid(), name: candidate.route.trim(),
-        weekday: Number(fields.get('routeWeekday')), weekParity: String(fields.get('routeWeekParity') || ''),
+        weekday: Number(fields.get('routeWeekday')), weekParity: routeParity(String(fields.get('routeWeekParity') || ''),routeYear(candidate.date)),
         vehicle: candidate.vehicle.trim(), waste: [...candidate.waste], empties: candidate.empties
       };
       if (!savedRoute.name) return formError('Angiv turens nummer eller navn, før du gemmer den i Ruteplan.');
@@ -404,6 +413,10 @@ function openEntry(id = null, preset = {}) {
     fields.replaceOff.checked=false;
   });
   let previousDate = fields.date.value;
+  let followDefault = allowDefaultRoute;
+  form.addEventListener('input',event=>{
+    if (['route','vehicle','waste','empties','routeTemplate'].includes(event.target.name)) followDefault=false;
+  });
   fields.date.addEventListener('change', () => {
     if (fields.date.value && previousDate) {
       const offset=fields.normalDate.value?Math.round((Date.parse(fields.normalDate.value)-Date.parse(previousDate))/86400000):0;
@@ -411,7 +424,21 @@ function openEntry(id = null, preset = {}) {
     }
     if (fields.date.value) previousDate=fields.date.value;
     fields.replaceOff.checked=false;
-    if (fields.routeTemplate) fields.routeTemplate.innerHTML = options(routeOptions(fields.date.value), '');
+    form.querySelector('[data-route-year]').textContent=routeDateHint(fields.date.value);
+    form.querySelector('#route-options').innerHTML=routeSuggestions(fields.date.value);
+    if (fields.routeTemplate) {
+      const current=matchingRoutes(fields.date.value);
+      const automatic=followDefault && current.find(route=>route.id===preferences?.defaultRouteId);
+      const prior=fields.routeTemplate.value;
+      fields.routeTemplate.innerHTML=options(routeOptions(fields.date.value),followDefault?automatic?.id||'':prior);
+      if (followDefault && (prior || automatic)) {
+        fields.route.value=automatic?.name || state.routes[0] || '';
+        fields.vehicle.value=automatic?.vehicle || state.settings.defaultVehicle || state.vehicles[0] || '';
+        fields.empties.value=automatic?.empties ?? 0;
+        for (const choice of form.querySelectorAll('[name="waste"]')) choice.checked=automatic?.waste.includes(choice.value) || false;
+        updateVehicleContext();
+      }
+    }
     if (!fields.saveRouteTemplate.checked) fields.routeWeekday.value = new Date(`${fields.date.value}T12:00:00Z`).getUTCDay() || 7;
   });
   fields.routeTemplate?.addEventListener('change', () => {

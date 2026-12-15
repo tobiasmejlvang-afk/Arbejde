@@ -1,4 +1,5 @@
-import {uid,todayISO,addDays,validateState,summarize,calculateAll,hours,money,dateLabel,defaultJob} from './domain.js';
+import {classifyDay} from './calendar.js';
+import {uid,todayISO,addDays,paydaysBetween,payPeriod,validateState,summarize,calculateAll,hours,money,dateLabel,defaultJob} from './domain.js';
 import {ENGINE,amounts,accounts,checkFields,conditions,formats,bases,payCalendar,atl2027,suggestedSavings,effectiveJob} from './payroll.js';
 import {retroAudit,reconcileHistory,readSlip,simulate,planForecast,savingsLedger,advice,selfTest} from './payroll-review.js';
 import {periodToolbar,workspaceHeading,renderWageWorkspace} from './experience.js';
@@ -52,9 +53,37 @@ function rulePage(ctx){
     ${(p.ledger||[]).map(r=>pair(r.date+' · '+r.name+' · '+(accounts[r.account]||'Brutto')+' · '+r.source,money(r.kind==='payout'?-r.amount:r.amount))).join('')}`,button('add:ledger','Bogfør ændring'),
     'Beregnet bevægelse fra første registrering til '+ctx.range.end+'. Pension viser bidrag før afkast og omkostninger. En bruttokorrektion medregnes kun i Lønkontrol.');
 }
+function payoutCalendar(ctx){
+  const job=ctx.job, from=ctx.range.start;
+  const upcoming=paydaysBetween(job,from,addDays(ctx.range.end,42));
+  const rows=upcoming.map(period=>{
+    const d=classifyDay(period.payday);
+    return '<div class="pay-event" data-transfer="'+period.payday+'">'+
+      pair(labelDate(period.payday),'Uge '+d.week+' · '+(d.week%2?'ulige':'lige'))+
+      '<p>Optjent '+esc(dateLabel(period.start))+' – '+esc(dateLabel(period.end))+'</p>'+
+      (period.ordinaryPayday?message(period.paydayNote+' fra '+labelDate(period.ordinaryPayday)):'')+
+      button('transfer:'+period.start,'Ret løndag')+'</div>';
+  }).join('');
+  return section('Lønningsdage · '+job.name,rows,'',job.periodType==='14days'?
+    'Efter uge 53 skifter lønnen mellem lige og ulige uger. En flyttet løndag ændrer kun den ene udbetaling.':
+    'Her kan du flytte en enkelt forventet udbetaling uden at ændre lønperioden.');
+}
+function editTransfer(ctx,start){
+  const job=ctx.job, period=payPeriod(job,start), from=period.ordinaryPayday||period.payday;
+  const info='Optjent '+labelDate(period.start)+' – '+labelDate(period.end)+'. Ordinær løndag '+labelDate(from)+'.';
+  const bounds='required min="'+addDays(from,-6)+'" max="'+addDays(from,6)+'"';
+  ctx.modal('Ret løndag',message(info)+input('payday','Udbetalingsdato',period.payday,'date',bounds)+
+    message('Flyt op til seks dage. Vælg den ordinære dato for at fjerne flytningen. Gemte lønsedler, timer og andre perioder bevares.'),data=>{
+      const to=String(data.get('payday'));
+      const p=job.payroll||{};
+      const paydays=(p.paydays||[]).filter(row=>row.from!==from||row.start!==start);
+      paydays.push({start,from,to});
+      return saveProfile(ctx,{...p,paydays});
+    },{submitLabel:'Gem løndag'});
+}
 function calendarPage(ctx){
   const job=ctx.job,now=effectiveJob(job,todayISO()),events=payCalendar(job,todayISO());
-  return section('Gældende satser',`<div class="pay-grid">${Object.entries(amounts).map(([k,l])=>pair(l,k.toLowerCase().includes('rate')?money(now[k]):hours(now[k])+' %')).join('')}</div>`,
+  return payoutCalendar(ctx)+section('Gældende satser',`<div class="pay-grid">${Object.entries(amounts).map(([k,l])=>pair(l,k.toLowerCase().includes('rate')?money(now[k]):hours(now[k])+' %')).join('')}</div>`,
       button('add:event','Planlæg ændring','primary')+button('atl','Se ATL 2027'))+
     section('Lønstigninger',input('weekly','Betalte timer pr. uge i prognosen',37,'number','id="forecast-hours" min="0" max="168" step="0.01"')+
       `<div id="pay-events">${calendarLines(events)}</div>`,'','Beregning for uændrede timer og grundløn over 52 uger. Brug simulatoren til tillæg, pension og ferie.');
@@ -320,6 +349,7 @@ export function bindPayroll(ctx){
     const [action,arg,...rest]=b.dataset.pay.split(':');
     switch(action){
       case 'tab':return go(arg);
+      case 'transfer':return editTransfer(ctx,arg);
       case 'add':return newItem(ctx,arg);
       case 'audit':{
         const result=retroAudit(ctx.state,ctx.job,arg,rest.join(':'));

@@ -1,8 +1,10 @@
 # Ændringslog
 
-## 3.5.3 · Udviklingsversion til godkendelse
+## 3.5.3 · 15. december 2026
 
 ### Rettede fejl
+
+- Ved opgradering bevares også ældre registreringer, hvor en forsinket nattevagt og fravær har samme normale arbejdsdato, men ligger på hver sin kalenderdato uden tidsmæssigt overlap. Lønvisningen beder om manuel kontrol.
 
 - Formular og forhåndsvisning kunne hente ugefri fra startdatoen ved arbejde ind i næste uge. Normal arbejdsdato styrer nu uge og dag uanset gemmeform. Faktiske kalenderintervaller afgør tidsbestemte tillæg.
 - Gentagelser udelod weekender. Seks datovalg, samlet konfliktkontrol og forhåndsvisning omfatter nu hele den valgte periode. Et eventuelt skift fra fridag kræver et valg.
@@ -13,6 +15,8 @@
 - Beskyttet tidligere data ved fuldt lager, ugyldig import, synkroniseringskonflikt og konkurrerende faner. Fotos adskilles mellem arbejdsrum. Manglende skyrevision må ikke blot overskrives.
 
 ### Nye funktioner og ændringer
+
+- Ugenummer i kalenderen og gennemgående 14-dagesrytme for ture ved årsskifte. Lønkalenderen viser ugen og kan flytte en enkelt lønudbetaling. Den oplyste juleløn flyttes til 23. december for den relevante NVF-rytme.
 
 - Dansk kalender, lokale mærkedage og individuelle aftalefridage, særlige arbejdsperioder og ubemandede tømmedage. Ingen tømmedag udløser løn.
 - Lønregler & Aftaler med satsændringer, historik, kilder, efterbetaling, særskilte tillægsregler, grundlag for pension og opsparinger samt kontobevægelser.

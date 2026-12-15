@@ -1,6 +1,6 @@
 # Arbejde · Tid & Løn 3.5.3
 
-**Udviklingsudgave til godkendelse.** Åbn [brugervejledningen](USER-GUIDE.md) for registrering, kontrol og installation. Læs [opgraderingsvejledningen](MIGRATION-3.5.3.md) før brug af eksisterende data.
+[Åbn Arbejde på GitHub Pages](https://tobiasmejlvang-afk.github.io/Arbejde/). Åbn [brugervejledningen](USER-GUIDE.md) for registrering, kontrol og installation. Læs [opgraderingsvejledningen](MIGRATION-3.5.3.md) før brug af eksisterende data.
 
 Løn har nu syv visninger med kontrol, tidslinje, datostyrede aftaler, lønkalender, simulering og assistent. Planlagte vagter og foreløbige tømmedage opretter ingen arbejdstimer. Ugefridage i en godkendt plan kan påvirke betalingen af allerede registreret arbejde. Dansk OCR og helligdagskalender kører lokalt.
 
@@ -124,7 +124,7 @@ For adgang fra tabletten på samme netværk kan PowerShell starte serveren med `
 
 Webappen kan udgives direkte fra repositoryets rod med **Settings → Pages → Deploy from a branch → main → / (root)**. Relative stier understøtter `/Arbejde/`. Kontofunktionen bruger en offentlig Supabase-nøgle til browseren og adgangsregler på serveren. Brug [Supabase-opsætningen](supabase/README.md) ved udgivelse med dit eget projekt.
 
-Når udgivelsen er klar, bruges [appens HTTPS-adresse](https://tobiasmejlvang-afk.github.io/Arbejde/) på begge enheder. Installer den via Edge-/Chrome-menuen på Windows eller **Installer app / Føj til startskærm** i Chrome på Samsung-tablet. Menutekster varierer. ZIP-filen er projektets kildekode.
+Brug [appens HTTPS-adresse](https://tobiasmejlvang-afk.github.io/Arbejde/) på begge enheder. Installer den via Edge-/Chrome-menuen på Windows eller **Installer app / Føj til startskærm** i Chrome på Samsung-tablet. Menutekster varierer. ZIP-filen er projektets kildekode.
 
 Åbn den installerede webapp online første gang, så appen og PDF-læseren kan gemmes til offlinebrug. PDF-tegnkort hentes efter behov og gemmes til senere. Brug en lokal HTTP-server til den udpakkede app. OCR-ressourcer er inkluderet. Selve PDF-filen behandles på enheden.
 

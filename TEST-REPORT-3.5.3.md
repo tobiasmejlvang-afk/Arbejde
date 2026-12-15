@@ -1,17 +1,17 @@
 # Testrapport · Arbejde 3.5.3
 
-**Status 15. december 2026.** Udviklingsversion til godkendelse. Testmiljøet brugte Windows, Node.js 24 og Microsoft Edge med separate Playwright-profiler. Beregning og browserprøver anvendte fiktive vagter, lønsedler, planer, brugere og synkroniseringssvar. Ingen produktionskonto eller database var tilknyttet.
+**Status 15. december 2026.** Udgivelseskontrol. Testmiljøet brugte Windows, Node.js 24 og Microsoft Edge med separate Playwright-profiler. Beregning og browserprøver anvendte fiktive vagter, lønsedler, planer, brugere og synkroniseringssvar. Ingen produktionskonto eller database var tilknyttet.
 
 ## Resultater
 
 | Prøve | Bestået | Fejlet | Sprunget over |
 |---|---:|---:|---:|
 | Uændret [3.5.2](https://github.com/tobiasmejlvang-afk/Arbejde/commit/b4b1977ee22326455db8604fa2b517c269f4cc90) | 214 | 0 | 0 |
-| 3.5.3 inkl. de eksisterende tests | 399 | 0 | 0 |
+| 3.5.3 inkl. de eksisterende tests | 421 | 0 | 0 |
 | Heraf nye juleprøver i `christmas-353.test.js` | 72 | 0 | 0 |
-| Heraf øvrige nye prøver | 113 | 0 | 0 |
+| Heraf øvrige nye prøver | 135 | 0 | 0 |
 
-Første kørsel af hele den oprindelige suite tog 95,37 sekunder. Hele 3.5.3-kørslen med tre samtidige testprocesser tog 53,00 sekunder. Maskinbelastning og testopsætninger var forskellige. Tallene er ikke en ydelsesmåling af appen.
+Første kørsel af hele den oprindelige suite tog 95,37 sekunder. Hele 3.5.3-kørslen med tre samtidige testprocesser tog 31,51 sekunder ved den afsluttende prøve. Maskinbelastning og testopsætninger var forskellige. Tallene er ikke en ydelsesmåling af appen.
 
 **Mangler i sammenligningsgrundlaget.** De oprindelige filer `Arbejde-3.5.2-Julekoersel-Testrapport.pdf`, `Arbejde-3.5.2-Julekoersel-Regressionstests.zip` og `Arbejde-3.5.2-Julekoersel-Rettelser.zip` var ikke tilgængelige. Der foreligger derfor ingen selvstændig reproduktion af de tidligere 69 beståede og 3 fejlede, rettelsens 72 eller den udvalgte delmængde på 205. Ingen eksisterende testfil blev redigeret eller fjernet.
 
@@ -30,10 +30,15 @@ De tre første problemer blev desuden observeret på originalkoden via formulare
 
 ## Kontroller og forventninger
 
+- De 399 tests fra udviklingsversionen er suppleret med seks migrationstests og 16 tests af ugevisning, løndage og ruter i `calendar-weeks.test.js`, `payday-cycle.test.js` og `route-cycle.test.js`. En lige rute 21. december 2026 fortsætter 4. januar 2027, og en ulige rute 28. december fortsætter 11. januar. Faste planer og historiske ruter blev bevaret.
+- Fiktiv 14-dagesløn med fire dages forskydning blev kontrolleret i den samlede app. Kalenderen viste 10. og 23. december 2026 samt 7. og 21. januar 2027. Den individuelle flytning ændrede hverken vagten eller næste løndag. Uge 53 og 1 flugtede med kalenderen ved 320, 390, 800 og 1440 CSS-pixel. En særskilt 390-pixel prøve dækkede rutevalget i registreringsformularen.
+- En separat Edge-prøve indlæste først den tidligere 3.5.2-kode og åbnede 3.5.3 på samme lokale sti efter aktivering af den nye service worker. Kopien svarede byte for byte til det oprindelige arbejdsrum. Vagten, Timemap-minutter, manuel nulværdi, fridag, arbejdsplan, billedindhold og pauset timer var bevaret efter offline genåbning. Alle data var fiktive.
+
 - Julematricen har 11 datoer, 3 ordninger og 2 fiktive lønprofiler, i alt 66 kombinationer. Datoerne er 19.–27. og 31. december 2026 samt 1. januar 2027. Seks supplerende scenarier dækker bl.a. natarbejde, to vagter, skift mellem uge 53 og 1 og pauser. Forventede timer og beløb er angivet som faste facitværdier. Fx skal fire timer på en søndag med 100 kr. i grundløn og 50 kr. i tillæg give 600 kr. Ved to ubetalte pauser på tilsammen 45 minutter bliver betalingen 487,50 kr.
 - `payroll-353.test.js` omfatter bl.a. gyldighed, samtidige satser, varseldage, tilbagevirkning, delperioder, nattevagter, særskilte tillæg, erstatning, minimum, SH, pension, udbetaling, fridage, ISO-uger, skudår, simulator, afstemning og uafklarede lønarter. Tidligere vagter og nye planer må ikke ændres af prognosen.
 - `entry-batch.test.js` og `entry-browser.check.mjs` dækker registrering, timerkladden, faktiske datoer, normaldatoer, konflikter, betalte pauser og manuel fordeling.
 - `schedule-353.test.js` og `schedule-ocr.check.mjs` dækker periodeplaner, weekend, navne, årsskifte, positionsdata, dansk OCR og uafklarede erstatningsdage. En syntetisk PDF med og uden tekstlag gav samme brutto på 12.345,67 kr., netto på 8.901,23 kr. og 74,5 normaltimer. Den ukendte lønart forblev uafklaret.
+- `legacy-shift.test.js` tilføjer seks regressionstests efter godkendelsen af de oprindelige 399 tests. De dækker den forsinkede nattevagt, som 3.5.2 accepterede, og som kunne blokere åbning i den første 3.5.3-udgave. Fem typer fravær bevares. Ugyldige henvisninger, reelle overlap, dubletter og nye konflikter afvises.
 - `migration-sync.test.js`, `pwa-update.test.js` og `pwa-browser.check.mjs` kontrollerer bl.a. uændret før-kopi, gentagen migrering, validering, gendannelse, revisionskonflikter, fotoadskillelse i IndexedDB og pauset timer efter offlineåbning. En ekstra fane eller aktiv timer blokerede opdatering. Efter lukning og godkendelse blev cache skiftet uden ændring af gemte data.
 - `payroll-browser.check.mjs` kontrollerede syv lønvisninger ved 320, 390, 800, 1280 og 1536 CSS-pixel uden vandret sideoverløb. Supplerende formularprøver brugte 390, 430, 1280 og 1550. Godkendelse, simulering, lønseddel, eksport og de tre lokale Quality Lab-prøver blev afprøvet. Der er ikke udført en fuld tilgængelighedsrevision eller test med fysisk S Pen, Samsung Internet og installeret app på specifikke enheder.
 - [Supabase](supabase/README.md) er gennemgået i lokale kilder, SQL-skabelon og dokumentation. De faktiske adgangsregler i produktion er ikke inspiceret.
@@ -56,4 +61,4 @@ node pwa-browser.check.mjs
 node benchmark.mjs ../Arbejde-3.5.2
 ```
 
-Se [afgrænsninger](KNOWN-ISSUES.md) inden godkendelse.
+Se [afgrænsninger](KNOWN-ISSUES.md) inden opgradering.

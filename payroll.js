@@ -61,7 +61,17 @@ function validRule(r){
 }
 export function validatePayroll(p,job){
   const fail=msg=>['Lønregler · '+msg];
-  if(!allowed(p,['rules','events','ledger','days','history','automation'])||('automation'in p&&!['auto','ask','manual'].includes(p.automation)))return fail('ugyldig profil.');
+  if(!allowed(p,['rules','events','ledger','days','history','automation','paydays'])||('automation'in p&&!['auto','ask','manual'].includes(p.automation)))return fail('ugyldig profil.');
+  if('paydays' in p){
+    if(!Array.isArray(p.paydays)||p.paydays.length>2000)return fail('ugyldig løndagsliste.');
+    const seen=new Set();
+    for(const change of p.paydays){
+      if(!allowed(change,['start','from','to'])||![change.start,change.from,change.to].every(validDate)||
+        change.start>change.from||Math.abs(Date.parse(change.to)-Date.parse(change.from))>6*86400000||
+        seen.has(change.start+'/'+change.from))return fail('ugyldig eller gentaget løndag.');
+      seen.add(change.start+'/'+change.from);
+    }
+  }
   const ids=new Set(), unique=new Set(),priorRules=[];
   for(const key of ['events','rules','ledger','days','history']){
     if(!(key in p))continue;
