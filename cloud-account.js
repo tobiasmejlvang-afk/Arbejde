@@ -8,6 +8,12 @@ const TABLE = 'arbejde_workspaces';
 const BUCKET = 'arbejde-photos';
 const PROJECT = new URL(CLOUD_URL).hostname.split('.')[0];
 
+export function connectionMode(url) {
+  const page = new URL(url);
+  if (page.protocol === 'file:' || page.searchParams.get('offlineTest') === '1') return 'offline';
+  return new URL('./', page).href === APP_URL ? 'normal' : 'opt-in';
+}
+
 function failure(error) {
   if (['PGRST205', '42P01'].includes(error?.code)) return 'Projektet mangler appens datalager. Kør setup.sql i Supabase og prøv igen.';
   if (error?.code === 'invalid_credentials') return 'E-mail eller adgangskode blev ikke genkendt.';
@@ -19,13 +25,18 @@ function failure(error) {
   return 'Forbindelsen kunne ikke gennemføres. Kontrollér internetforbindelsen og prøv igen.';
 }
 
-export function createCloudAccount({switchWorkspace, readState, applyState, canApply, hasLocal, copyLocal, onSession, confirm, escape, storage}) {
+export function createCloudAccount({switchWorkspace, readState, applyState, canApply, hasLocal, copyLocal, onSession, confirm, escape, storage, getStore}) {
   let client, engine, user, started = false, recovery = false, busy = false, notice = '', status = {state: 'idle'};
+  let mode = connectionMode(location.href);
   let uploaded = new Set();
   let receivedAuthChange = false;
   const stateText = () => ({
     idle: 'Klargør synkronisering', syncing: 'Synkroniserer …', synced: 'Synkroniseret',
-    blocked: 'Synkroniseringen fortsætter, når formularen er lukket.',
+    blocked: ({
+      'revision-lost':'En tidligere kendt revision mangler på kontoen. Ingen data er overskrevet. Hent en sikkerhedskopi, og kontrollér kontoen.',
+      'local-write-failed':'Kontrollér den lokale lagerplads og andre faner. Data kunne ikke gemmes.',
+      'state-changing':'Data ændres stadig. Synkronisér igen, når ændringerne er gemt.'
+    })[status.reason] || 'Synkroniseringen fortsætter, når formularen er lukket og timeren er gemt.',
     conflict: 'Der er forskellige ændringer på denne enhed og på kontoen. Vælg hvilken version du vil beholde.',
     error: status.error?.message || 'Synkronisering afventer forbindelse.'
   })[status.state] || 'Klargør synkronisering';
@@ -64,12 +75,12 @@ export function createCloudAccount({switchWorkspace, readState, applyState, canA
       }
     };
   }
-  async function uploadPhotos(accountId, document, known) {
-    const ids = new Set(document.entries.flatMap(entry => (entry.photos || []).map(photo => photo.id)));
-    for (const id of ids) {
+  async function uploadPhotos(accountId, document, known, workspace) {
+    for (const meta of document.entries.flatMap(entry => entry.photos || [])) {
+      const {id} = meta;
       if (known.has(id)) continue;
       if (user?.id !== accountId) throw Error('Arbejde: Kontoen blev ændret under synkronisering.');
-      const blob = await readPhoto(id);
+      const blob = await readPhoto(meta, workspace.key, () => workspace.snapshot('migration'));
       if (!blob) throw Error('Arbejde: En registrering henviser til et billede, som mangler på enheden. Åbn registreringen og tilføj billedet igen.');
       if (user?.id !== accountId) throw Error('Arbejde: Kontoen blev ændret under synkronisering.');
       const {error} = await client.storage.from(BUCKET).upload(pathFor(accountId, id), blob, {contentType: blob.type, upsert: false});
@@ -87,10 +98,11 @@ export function createCloudAccount({switchWorkspace, readState, applyState, canA
     const accountId = user?.id;
     switchWorkspace(accountId ? `${PROJECT}.${accountId}` : null);
     if (accountId) {
-      const known = uploaded;
+      const known = uploaded, workspace = getStore();
       engine = createCloudSync({remote: remoteFor(accountId, known), storage, metaKey: `arbejde.sync.${PROJECT}.${accountId}`,
         readState, applyState, canApply, hasLocal, onStatus: setStatus,
-        uploadPhotos: document => uploadPhotos(accountId, document, known)});
+        preserveCloud: raw => workspace.preserveCloud(raw),
+        uploadPhotos: document => uploadPhotos(accountId, document, known, workspace)});
       if (!recovery) engine.sync();
     }
     onSession({recovery});
@@ -128,6 +140,11 @@ export function createCloudAccount({switchWorkspace, readState, applyState, canA
   }
   async function click(event) {
     const action = event.target.closest?.('[data-cloud]')?.dataset.cloud;
+    if (action === 'enable-local' && mode === 'opt-in') {
+      return confirm('Forbind til din rigtige konto?', 'Dette er en lokal kopi. Ved aktivering kan login og synkronisering læse og skrive dine rigtige kontodata. Aktivér aldrig under en test.', () => {
+        mode = 'normal'; connect(); onSession({recovery});
+      });
+    }
     if (!action || !client) return;
     if (action === 'sync') return engine?.sync();
     if (action === 'logout') {
@@ -141,17 +158,14 @@ export function createCloudAccount({switchWorkspace, readState, applyState, canA
     if (action === 'copy-local') return confirm('Kopiér lokale data til kontoen?', 'Den lokale kopi erstatter kontoens nuværende registreringer, planer og indstillinger. Ændringen synkroniseres til dine andre enheder.', () => copyLocal());
     const selected = action === 'use-cloud' ? 'cloud' : 'device';
     if (['use-cloud', 'use-device'].includes(action)) {
+      const applyReviewed = engine?.prepareResolution(selected);
       confirm('Vælg version', selected === 'cloud' ? 'Kontoens version erstatter de lokale data i dette arbejdsrum.' : 'Denne enheds version erstatter kontoens data og synkroniseres til andre enheder.', () => {
-        const pending = engine; setTimeout(() => pending?.resolve(selected), 0);
+        setTimeout(() => applyReviewed?.(), 0);
       });
     }
   }
-  return {
-    get user() { return user; },
-    start(root) {
-      if (started) return;
-      started = true;
-      root.addEventListener('submit', submit); root.addEventListener('click', click);
+  function connect() {
+      if (mode !== 'normal' || client) return;
       if (!globalThis.supabase?.createClient) return;
       try { client = globalThis.supabase.createClient(CLOUD_URL, PUBLISHABLE_KEY, {auth: {storageKey: `arbejde.auth.${PROJECT}`}}); }
       catch { showMessage('Login kunne ikke indlæses i denne browser.'); return; }
@@ -163,6 +177,16 @@ export function createCloudAccount({switchWorkspace, readState, applyState, canA
       window.addEventListener('online', () => { if (!recovery) engine?.sync(); });
       document.addEventListener('visibilitychange', () => { if (!document.hidden && !recovery) engine?.sync(); });
       setInterval(() => { if (!document.hidden && !recovery) engine?.sync(); }, 20000);
+  }
+  return {
+    get user() { return user; },
+    get status() { return !client || !user ? 'Kun på enheden' : stateText(); },
+    get busy() { return busy || recovery || ['syncing','conflict'].includes(status.state); },
+    start(root) {
+      if (started) return;
+      started = true;
+      root.addEventListener('submit', submit); root.addEventListener('click', click);
+      connect();
     },
     schedule() { if (!recovery) engine?.schedule(); },
     sync() { if (!recovery) return engine?.sync(); },
@@ -175,6 +199,7 @@ export function createCloudAccount({switchWorkspace, readState, applyState, canA
       return data;
     },
     render() {
+      if (mode !== 'normal') return `<section class="card settings-section cloud-card"><h2>Lokalt arbejdsrum</h2><p class="settings-copy muted">Login og synkronisering er slået fra i denne kopi.</p>${mode === 'opt-in' ? '<button class="button secondary" type="button" data-cloud="enable-local">Aktivér kontoforbindelse</button>' : ''}</section>`;
       const controls = recovery
         ? '<form class="form-grid cloud-form" data-cloud-form><label class="field">Ny adgangskode<input name="password" type="password" autocomplete="new-password" required minlength="8"></label><button class="button primary" type="submit" value="update">Gem ny adgangskode</button></form>'
         : user

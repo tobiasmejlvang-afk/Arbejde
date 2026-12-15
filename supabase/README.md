@@ -1,5 +1,15 @@
 # Supabase til Arbejde
 
+## Gennemgang af 3.5.3
+
+Kun de lokale kilder er vurderet. Produktionsdata, det aktive projekts policies, adgangslog og bucketindstillinger er ikke tilgået. Ingen ændringer er kørt mod en database. Opgradering af klientens dokumenter kræver ingen ny tabel. Nedenstående opsætning vedrører særskilt klargøring og må ikke bruges til regressionstests mod den aktive konto.
+
+Det lokale SQL-script begrænser arbejdsrummet til brugerens egen række ved både læsning og ændring. Der er tilføjet et restriktivt ejerkrav, så en ekstra tilladende politik ikke i sig selv giver adgang til andre arbejdsrum. Fotobucketen er privat med kontrol af første mappenavn mod bruger-id. Den nye SQL-beskyttelse gælder først et projekt, når den særskilt er gennemgået og anvendt der. Se [PostgreSQLs regler for policykombinationer](https://www.postgresql.org/docs/current/sql-createpolicy.html), [Supabase RLS](https://supabase.com/docs/guides/database/postgres/row-level-security) og [Storage-adgang](https://supabase.com/docs/guides/storage/security/access-control).
+
+Klienten filtrerer både på bruger og forventet revision ved opdatering, stopper ved tilbageløb og genlæser dokumentet ved tabt revisionskonkurrence. Det er klientens kontrol af samtidige ændringer. Den er ikke en serversperre mod andre klienter med samme brugers rettigheder. Opsætningsscriptet indeholder ingen tvungen revisionsstigning på serveren.
+
+Brug en separat browserprofil på en delt computer. Lokal lagring og billeder er opdelt pr. arbejdsrum, men er ikke krypteret med individuelle adgangskoder. Andre programmer på samme weboprindelse kan få adgang til browserens lager. Hold derfor kontrollen over øvrige webapper på samme domæne, især ved fælles GitHub Pages-oprindelse. JSON-sikkerhedskopier er private og skal opbevares sikkert. Scriptets kontroller er testet statisk og klientens konflikthåndtering med fiktive dokumenter. En fuld kontrol af databasepolitikker kræver et særskilt testprojekt med to syntetiske brugere.
+
 ## Klargør projektet
 
 1. Åbn [projektets SQL Editor](https://supabase.com/dashboard/project/puywakntfvdnysvjynjt/sql/new). Kopiér hele `setup.sql` ind i en ny forespørgsel, og vælg **Run**. Scriptet opretter tabellen `arbejde_workspaces` og den private fotobucket `arbejde-photos`. Det kan køres igen med eksisterende data.

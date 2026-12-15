@@ -1,0 +1,360 @@
+import {classifyDay} from './calendar.js';
+
+export const ENGINE='3.5.3';
+export const amounts={hourlyRate:'Grundløn',overtimeRate:'Overarbejde 1',overtimeRate2:'Overarbejde 2',
+  choicePercent:'Frivalg %',holidayPercent:'Ferie %',pensionEmployee:'Egen pension %',pensionEmployer:'Arbejdsgiverpension %',
+  shPercent:'SH %',otherPercent:'Øvrig opsparing %',sickPayPercent:'Sygeløn %'};
+export const bases={gross:'Bruttoløn',base:'Grundløn inkl. overtid',ordinary:'Almindelig løn',supplements:'Kun tillæg',grossWithAccruals:'Brutto + ferie og frivalg'};
+export const conditions={saturday:'Lørdag',sunday:'Søndag',holiday:'Helligdag',weekdayHoliday:'Søgnehelligdag',
+  free:'Arbejdsfri helligdag',rest:'Ugentlig fridag',callout:'Tilkald',local:'Lokal mærkedag',all:'Alle arbejdsdage'};
+export const formats={hour:'Tillæg pr. time',piece:'Styktillæg pr. tømning',total:'Samlet timeløn',percent:'Procenttillæg',factor:'Gange grundløn',
+  day:'Beløb pr. dag',minimum:'Mindst betalte timer',tier1:'Overtidstillæg 1',tier2:'Overtidstillæg 2'};
+export const accounts={choice:'Frivalg',holidayAccrual:'Ferie',sh:'SH',other:'Øvrig opsparing',pensionEmployer:'Arbejdsgiverpension',pensionEmployee:'Egen pension'};
+export const checkFields={grossPay:'Brutto',baseHours:'Normaltimer inkl. overtid',sickHours:'Sygetimer',sickPay:'Sygeløn',
+  overtimeTier1Hours:'Timer på sats 1',overtimeTier2Hours:'Timer på sats 2',overtimeTier1SupplementPay:'Tillæg 1',
+  overtimeTier2SupplementPay:'Tillæg 2',extraPay:'Andre tillæg',...accounts};
+export const atl2027=[
+  ['hourlyRate','add',4.50,'§ 6, stk. 2','Grundlønsstigning'],
+  ['overtimeRate','set',45.88,'§ 7, stk. 1','Overtidstillæg 1'],
+  ['overtimeRate2','set',112.68,'§ 7, stk. 1','Overtidstillæg 2'],
+  ['choicePercent','set',11,'§ 8, stk. 2','Kun særskilt særlig opsparing']
+];
+export const suggestedSavings={choicePercent:16.75,holidayPercent:12.5,pensionEmployer:11,pensionEmployee:2};
+const options={scheme:['3','4','5'],overtimeRule:['manual','atlFixed'],overtimeRateType:['total','supplement'],
+  restDayOvertimeRule:['review','tier2','first3'],pensionBase:Object.keys(bases),choiceBase:['gross','base','ordinary','supplements'],
+  holidayBase:['gross','base','ordinary','supplements'],shBase:Object.keys(bases),otherBase:Object.keys(bases),
+  employeeBase:Object.keys(bases),employerBase:Object.keys(bases),shIncluded:[true,false],guaranteed:[true,false]};
+const norms=['weekDays','dayHours','weekdayHours','fridayHours'];
+export const rateKeys=[...Object.keys(amounts),...Object.keys(options),...norms];
+const validDate=d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
+const isText=(v,len=300)=>typeof v==='string'&&v.trim().length>0&&v.length<=len;
+const plain=v=>v&&typeof v==='object'&&Object.getPrototypeOf(v)===Object.prototype;
+const allowed=(item,keys)=>plain(item)&&Object.keys(item).every(k=>keys.includes(k));
+const finite=(v,min=0,max=100000)=>Number.isFinite(v)&&v>=min&&v<=max;
+const clock=s=>typeof s==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+const active=(r,d)=>r.approved && r.from<=d && (!r.to||d<=r.to);
+const money=n=>Math.round(n*100+Math.abs(n*100)*Number.EPSILON)/100;
+const common=['id','name','source','status','approved','from','to','scope','retro','approvedOn'];
+function validField(k,v){
+  if(Object.hasOwn(options,k))return options[k].includes(v);
+  if(norms.includes(k))return k==='weekDays'?Number.isInteger(v)&&finite(v,1,7):finite(v,0.01,24);
+  return Object.hasOwn(amounts,k)&&finite(v,0,k.toLowerCase().includes('rate')?100000:100);
+}
+function validEvent(r){
+  if(!allowed(r,[...common,'changes'])||!Array.isArray(r.changes)||r.changes.length<1||r.changes.length>40)return false;
+  const seen=new Set();
+  return r.changes.every(c=>{
+    if(!allowed(c,['field','op','value'])||!rateKeys.includes(c.field)||seen.has(c.field))return false;
+    seen.add(c.field);
+    if(c.op==='set')return validField(c.field,c.value);
+    return Object.hasOwn(amounts,c.field)&&['add','percent'].includes(c.op)&&finite(c.value,c.op==='percent'?-100:-100000);
+  });
+}
+function validRule(r){
+  return allowed(r,[...common,'when','type','value','start','end','combine','priority','basis','freeHours'])&&
+    (r.type!=='piece'||(r.when!=='free'&&!r.start&&!r.end&&r.combine==='stack'))&&
+    (!('freeHours'in r)||finite(r.freeHours,0.01,24))&&
+    (r.when!=='free'||(!r.start&&!r.end&&(['day','minimum'].includes(r.type)||finite(r.freeHours,0.01,24))))&&
+    typeof r.when==='string'&&typeof r.type==='string'&&Object.hasOwn(conditions,r.when)&&Object.hasOwn(formats,r.type)&&finite(r.value,0,r.type==='minimum'?24:100000)&&
+    ['stack','highest','replace'].includes(r.combine)&&Number.isInteger(r.priority)&&finite(r.priority,0,100)&&
+    ['base','paid'].includes(r.basis)&&((!r.start&&!r.end)||(clock(r.start)&&clock(r.end)&&r.start!==r.end));
+}
+export function validatePayroll(p,job){
+  const fail=msg=>['Lønregler · '+msg];
+  if(!allowed(p,['rules','events','ledger','days','history','automation'])||('automation'in p&&!['auto','ask','manual'].includes(p.automation)))return fail('ugyldig profil.');
+  const ids=new Set(), unique=new Set(),priorRules=[];
+  for(const key of ['events','rules','ledger','days','history']){
+    if(!(key in p))continue;
+    if(!Array.isArray(p[key])||p[key].length>2000)return fail('ugyldig historik.');
+    for(const r of p[key]){
+      if(!plain(r)||!isText(r.id,150)||ids.has(r.id)||!isText(r.source,1000))return fail('kontrollér id og kilde.');
+      ids.add(r.id);
+      if(key==='history'){
+        if(!allowed(r,['id','source','from','values'])||!validDate(r.from)||!allowed(r.values,rateKeys)||
+          Object.entries(r.values).some(([k,v])=>v!==null&&!validField(k,v)))return fail('ugyldig kontrakthistorik.');
+        continue;
+      }
+      if(!isText(r.name)||typeof r.approved!=='boolean')return fail('navn eller godkendelse mangler.');
+      if(key==='days'){
+        if(!allowed(r,['id','source','date','name','approved','kind'])||!validDate(r.date)||!['agreement','mark'].includes(r.kind)||unique.has(r.date))return fail('ugyldig eller gentaget mærkedag.');
+        unique.add(r.date);continue;
+      }
+      if(key==='ledger'){
+        if(!allowed(r,['id','source','name','approved','date','account','amount','kind'])||!validDate(r.date)||
+          ![...Object.keys(accounts),'grossPay'].includes(r.account)||!finite(r.amount,-1e8,1e8)||!['payout','correction'].includes(r.kind)||
+          (r.kind==='payout'&&(r.amount<=0||r.account==='grossPay')))return fail('ugyldig postering.');
+        continue;
+      }
+      if(!validDate(r.from)||('to'in r&&r.to!==''&&(!validDate(r.to)||r.from>r.to))||('approvedOn'in r&&!validDate(r.approvedOn))||!['verified','user','unknown'].includes(r.status)||
+         !['atl','local','personal'].includes(r.scope)||('retro'in r&&typeof r.retro!=='boolean')||
+         (r.approved&&(!validDate(r.approvedOn)||(r.from<r.approvedOn&&!r.retro))))return fail('kontrollér perioden og godkendelsen af efterbetaling.');
+      if(key==='events'?!validEvent(r):!validRule(r))return fail('ugyldig sats eller tillægsregel.');
+      if(!r.approved)continue;
+      if(key==='rules'){
+        const fingerprint=JSON.stringify([r.when,r.start,r.end,r.type,r.value,r.combine,r.basis,r.name.trim().toLowerCase()]);
+        if(priorRules.some(item=>item.fingerprint===fingerprint&&item.from<=(r.to||'9999-12-31')&&r.from<=item.to))return fail('identisk regel overlapper en anden periode.');
+        priorRules.push({fingerprint,from:r.from,to:r.to||'9999-12-31'});
+      }
+      const keys=key==='events'?r.changes.map(c=>[c.field,r.from].join('/')):[JSON.stringify([r.when,r.from,r.start,r.end,r.type,r.value,r.combine,r.basis])];
+      for(const token of keys){
+        if(unique.has(token))return fail('samme sats eller tillæg er allerede reguleret denne dag.');
+        unique.add(token);
+      }
+    }
+  }
+  const dates=new Set();
+  for(const e of [...(p.events||[]),...(p.history||[])]){
+    dates.add(e.from);
+    if(e.to&&e.to<'9999-12-31')dates.add(new Date(Date.parse(e.to)+86400000).toISOString().slice(0,10));
+  }
+  for(const d of dates){
+    const j=effectiveJob(job,d);
+    for(const key of Object.keys(amounts))if(key in j&&!validField(key,j[key]))return fail('reguleringen giver en ugyldig sats.');
+  }
+  return [];
+}
+
+// Existing job fields remain editable. Previous values apply strictly before the change.
+export function retainHistory(before,after,from,id,source){
+  const values={};
+  for(const key of rateKeys)if(before[key]!==after[key])values[key]=before[key]??null;
+  if(!Object.keys(values).length)return after;
+  const p=before.payroll||{}, history=p.history||[];
+  if(history.some(h=>h.from>from))throw Error('Brug Lønregler & Aftaler for en tidligere dato end sidste kontraktrettelse.');
+  return {...after,payroll:{...p,history:[...history,{id,source,from,values}]}};
+}
+export function effectiveJob(job,date){
+  if(!job?.payroll)return job;
+  const out={...job},p=job.payroll;
+  for(const h of [...(p.history||[])].reverse())if(date<h.from){
+    for(const [k,v] of Object.entries(h.values))if(v===null)delete out[k];else out[k]=v;
+  }
+  const applied=(p.events||[]).filter(r=>active(r,date)).sort((a,b)=>a.from.localeCompare(b.from));
+  for(const e of applied)for(const {field,op,value} of e.changes){
+    const old=out[field]||0;
+    out[field]=op==='set'?value:money(op==='add'?old+value:old*(1+value/100));
+  }
+  out.applied=applied;
+  return out;
+}
+export function payCalendar(job,today,hours=37){
+  const p=job.payroll||{};
+  return [...(p.events||[])].sort((a,b)=>a.from.localeCompare(b.from)).map(event=>{
+    const days=(Date.parse(event.from)-Date.parse(today))/86400000;
+    const before=effectiveJob(job,new Date(Date.parse(event.from)-86400000).toISOString().slice(0,10));
+    const after=effectiveJob({...job,payroll:{...p,events:p.events.map(e=>e===event?{...e,approved:true}:e)}},event.from);
+    const lines=event.changes.map(({field})=>{
+      const old=before[field]??0,next=after[field]??0,diff=money(next-old);
+      return {field,old,next,diff,percent:old?money(diff/old*100):null};
+    });
+    const rise=lines.find(l=>l.field==='hourlyRate')?.diff||0;
+    return {event,days,lines,notify:[30,14,7,1,0].includes(days),week:money(rise*hours),fortnight:money(rise*hours*2),month:money(rise*hours*52/12),year:money(rise*hours*52)};
+  });
+}
+
+const clockMinutes=t=>Number(t.slice(0,2))*60+Number(t.slice(3));
+const isoMinute=m=>new Date(Math.floor(m/1440)*86400000).toISOString().slice(0,10);
+function clockLabel(m){
+  const n=((Math.round(m)%1440)+1440)%1440;
+  return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
+}
+
+// Allocate the already computed quota to real clock intervals. Preserve the ATL
+// decision first, then consume any manually reclassified balance from the end.
+export function classifySegments(segments,ordinary,tier2){
+  const parts=[];
+  let regular=ordinary;
+  for(const s of segments){
+    if(s.minutes<=1e-8)continue;
+    const take=s.key==='regular'?Math.min(regular,s.minutes):0;
+    if(take>1e-8)parts.push({...s,minutes:take,kind:'regular'});
+    regular-=take;
+    if(s.minutes>take+1e-8)parts.push({...s,from:s.from+take,minutes:s.minutes-take,kind:'tier1'});
+  }
+  for(const preferred of [true,false]){
+    for(let i=parts.length-1;i>=0&&tier2>1e-8;i--){
+      const s=parts[i];
+      if(s.kind!=='tier1'||(s.key==='tier2')!==preferred)continue;
+      const take=Math.min(s.minutes,tier2);
+      if(take<s.minutes-1e-8){
+        s.minutes-=take;
+        parts.splice(i+1,0,{...s,from:s.from+s.minutes,minutes:take,kind:'tier2'});
+      }else s.kind='tier2';
+      tier2-=take;
+    }
+  }
+  return parts;
+}
+function matches(rule,day,entry,rest){
+  const off=entry.type==='off'||entry.type==='freeHoliday';
+  if(entry.type!=='work')return off&&rule.when==='free'&&Boolean(day.official||day.local?.kind==='agreement');
+  return Boolean(({all:true,saturday:day.weekday===6,sunday:day.sunday,holiday:day.official,
+    weekdayHoliday:day.official&&!day.sunday,local:day.local||day.mark,rest,callout:entry.callout})[rule.when]);
+}
+function timedRules(list,minute){
+  return list.filter(r=>{
+    if(!r.start)return true;
+    const a=clockMinutes(r.start),b=clockMinutes(r.end);
+    return a<b?minute>=a&&minute<b:minute>=a||minute<b;
+  });
+}
+function totalRate(job,kind){
+  if(kind==='regular')return job.hourlyRate||0;
+  return (kind==='tier2'?job.overtimeRate2:job.overtimeRate)||0;
+}
+function overtimeExtra(job,kind){
+  if(kind==='regular')return 0;
+  return totalRate(job,kind)-(job.overtimeRateType==='supplement'?0:job.hourlyRate||0);
+}
+function hourlyRule(r,job,ot){
+  const h=job.hourlyRate||0,base=r.basis==='paid'?h+ot:h;
+  switch(r.type){
+    case 'hour':return r.value;
+    case 'total':return Math.max(0,r.value-h);
+    case 'percent':return base*r.value/100;
+    case 'factor':return Math.max(0,base*r.value-base);
+    case 'tier1':case 'tier2':return Math.max(0,overtimeExtra(job,r.type));
+    default:return 0;
+  }
+}
+function selectRules(rules,job,ot){
+  const candidates=rules.map(r=>({rule:r,rate:hourlyRule(r,job,ot)}));
+  const replace=candidates.filter(c=>c.rule.combine==='replace').sort((a,b)=>b.rule.priority-a.rule.priority||b.rate-a.rate)[0];
+  const stack=candidates.filter(c=>c.rule.combine==='stack'&&(!replace||c.rule.priority>replace.rule.priority));
+  if(replace)return {ot:0,chosen:[replace,...stack],replaced:true};
+  const best=candidates.filter(c=>c.rule.combine==='highest').sort((a,b)=>b.rate-a.rate||b.rule.priority-a.rule.priority)[0];
+  return best&&best.rate>ot?{ot:0,chosen:[...stack,best],replaced:true}:{ot,chosen:stack,replaced:false};
+}
+function savings(b,job){
+  const basis={gross:b.grossPay,base:b.basePay+b.overtimeBasePay,ordinary:b.basePay,supplements:money(b.grossPay-b.basePay-b.overtimeBasePay)};
+  const calc=(key,pct,def='gross')=>money((basis[job[key]||def]||0)*(job[pct]||0)/100);
+  const choice=calc('choiceBase','choicePercent'),holidayAccrual=calc('holidayBase','holidayPercent');
+  basis.grossWithAccruals=money(b.grossPay+choice+holidayAccrual);
+  const pensionBaseAmount=basis[job.pensionBase]??basis.gross;
+  const employeeBaseAmount=basis[job.employeeBase]??pensionBaseAmount;
+  const employerBaseAmount=basis[job.employerBase]??pensionBaseAmount;
+  return {choice,holidayAccrual,pensionBaseAmount,employeeBaseAmount,employerBaseAmount,sh:job.shIncluded?0:calc('shBase','shPercent'),other:calc('otherBase','otherPercent'),
+    pensionEmployee:calc('employeeBase','pensionEmployee',job.pensionBase),pensionEmployer:calc('employerBase','pensionEmployer',job.pensionBase)};
+}
+const newBucket=job=>({job,basePay:0,ot1:0,ot2:0,base1:0,base2:0,extraPay:0});
+export function payment(entry,contract,c,normalDate,daily){
+  const timeline=[], detail=[], missing=new Set(), buckets=new Map(), units=contract.payroll?.rules||[];
+  const bucket=date=>{
+    if(!buckets.has(date))buckets.set(date,newBucket(effectiveJob(contract,date)));
+    return buckets.get(date);
+  };
+  const relevant=(d,job)=>units.filter(r=>active(r,d)&&matches(r,classifyDay(d,job),entry,c.rest));
+  const notes=[...c.overtimeWarnings];
+  const once=(rule,date,amount)=>{
+    const key=JSON.stringify([contract.id,date,rule.id]);
+    if(daily.seen.has(key))return;
+    daily.seen.add(key);
+    bucket(date).extraPay+=amount;
+    detail.push({date,name:rule.name,amount:money(amount),source:rule.source});
+  };
+  let minimum=0,minimumRule;
+  const oneDay=(rules,date)=>{
+    const fixed=rules.filter(r=>r.type==='day');
+    const order=(a,b)=>b.priority-a.priority||b.value-a.value;
+    const replace=fixed.filter(r=>r.combine==='replace').sort(order)[0];
+    const chosen=replace||fixed.filter(r=>r.combine==='highest').sort((a,b)=>b.value-a.value)[0];
+    for(const r of fixed)if(r===chosen||r.combine==='stack'&&(!replace||r.priority>replace.priority))once(r,date,r.value);
+    for(const r of rules)if(r.type==='minimum'&&r.value>minimum){minimum=r.value;minimumRule=r;}
+  };
+  const regularDate=bucket(normalDate),profile=regularDate.job;
+  const absence=entry.type!=='work';
+  if(absence){
+    const rules=relevant(normalDate,profile);
+    oneDay(rules,normalDate);
+    const hourly=rules.filter(r=>r.freeHours&&!['day','minimum'].includes(r.type));
+    for(const {rule:r,rate} of selectRules(hourly,profile,0).chosen){
+      const hourlyPay=r.type==='total'?r.value:r.type==='factor'?r.value*profile.hourlyRate:rate;
+      if(!profile.hourlyRate&&!['hour','total'].includes(r.type))missing.add('hourlyRate');
+      if(['tier1','tier2'].includes(r.type)&&!totalRate(profile,r.type))missing.add(r.type==='tier1'?'overtimeRate':'overtimeRate2');
+      once(r,normalDate,r.freeHours*hourlyPay);
+    }
+  }
+  if(!absence&&entry.empties>0){
+    for(const rule of relevant(entry.date,bucket(entry.date).job).filter(r=>r.type==='piece')){
+      if(entry.end<entry.start&&rule.when!=='all'){
+        notes.push('Tømninger på en nattevagt kan ikke fordeles på kalenderdage. Afstem styktillægget særskilt.');
+        continue;
+      }
+      const amount=entry.empties*rule.value;
+      bucket(entry.date).extraPay+=amount;
+      detail.push({date:entry.date,name:rule.name+' · '+entry.empties+' tømninger',amount:money(amount),source:rule.source});
+    }
+  }
+  for(const seg of c.segments||[]){
+    const date=isoMinute(seg.from),dayStart=Math.floor(seg.from/1440)*1440,b=bucket(date),job=b.job;
+    const list=relevant(date,job),end=seg.from+seg.minutes;
+    const cuts=[seg.from,end];
+    for(const r of list)if(r.start)for(const t of [r.start,r.end]){
+      const point=dayStart+clockMinutes(t);
+      if(point>seg.from&&point<end)cuts.push(point);
+    }
+    cuts.sort((a,b)=>a-b);
+    for(let i=1;i<cuts.length;i++){
+      const from=cuts[i-1],to=cuts[i],minutes=to-from;
+      if(minutes<1e-8)continue;
+      const applicable=timedRules(list,from-dayStart);
+      oneDay(applicable,date);
+      const h=job.hourlyRate||0,ot=overtimeExtra(job,seg.kind),qty=minutes/60;
+      const pick=selectRules(applicable.filter(r=>!['day','minimum','piece'].includes(r.type)),job,ot);
+      if(!h&&(seg.kind==='regular'||job.overtimeRateType==='supplement'||pick.replaced))missing.add('hourlyRate');
+      if(!pick.replaced&&seg.kind!=='regular'&&!totalRate(job,seg.kind))missing.add(seg.kind==='tier2'?'overtimeRate2':'overtimeRate');
+      if(seg.kind==='regular')b.basePay+=qty*h;
+      else{
+        const k=seg.kind==='tier1'?1:2;
+        b['ot'+k]+=qty*(h+pick.ot);
+        b['base'+k]+=qty*h;
+      }
+      let extra=0;
+      for(const {rule,rate} of pick.chosen){
+        if(['tier1','tier2'].includes(rule.type)&&!totalRate(job,rule.type))missing.add(rule.type==='tier1'?'overtimeRate':'overtimeRate2');
+        b.extraPay+=qty*rate;extra+=rate;
+        detail.push({date,name:rule.name,minutes,rate,amount:money(qty*rate),source:rule.source});
+      }
+      timeline.push({date,start:clockLabel(from),end:clockLabel(to),minutes,kind:seg.kind,base:h,ot:pick.ot,extra,
+        amount:money(qty*(h+pick.ot+extra)),rules:pick.chosen.map(x=>x.rule.name),profiles:job.applied?.map(x=>x.name)||[]});
+    }
+  }
+  const guarantee=c.guaranteeHours||0,otherBase=absence?c.baseHours:guarantee;
+  if(otherBase&&!profile.hourlyRate)missing.add('hourlyRate');
+  regularDate.basePay+=otherBase*(profile.hourlyRate||0);
+  const minKey=contract.id+'/'+normalDate;
+  const separate=minimumRule?.when==='callout';
+  const credited=daily.minimumPaid.get(minKey)||0;
+  const minimumHours=Math.max(0,minimum-(separate?c.actualHours+guarantee:daily.hours+credited));
+  if(minimumHours)daily.minimumPaid.set(minKey,credited+minimumHours);
+  if(minimumHours){
+    if(!profile.hourlyRate)missing.add('hourlyRate');
+    regularDate.basePay+=minimumHours*(profile.hourlyRate||0);
+    detail.push({date:normalDate,name:minimumRule.name,minutes:minimumHours*60,amount:money(minimumHours*profile.hourlyRate),source:minimumRule.source});
+  }
+  if(profile.shIncluded&&profile.shPercent)notes.push('SH er allerede indeholdt i frivalg. Ingen særskilt optjening.');
+  const result={};
+  // Preserve per-registration rounding across midnight when the effective
+  // rates and savings bases are identical. Split only if terms actually change.
+  const groups=[];
+  for(const b of buckets.values()){
+    const prior=groups.find(g=>rateKeys.every(key=>g.job[key]===b.job[key]));
+    if(prior){
+      for(const field of ['basePay','ot1','ot2','base1','base2','extraPay'])prior[field]+=b[field];
+    }else groups.push(b);
+  }
+  for(const b of groups){
+    const basePay=money(b.basePay),overtimeTier1Pay=money(b.ot1),overtimeTier2Pay=money(b.ot2),extraPay=money(b.extraPay);
+    const overtimePay=money(overtimeTier1Pay+overtimeTier2Pay),grossPay=money(basePay+overtimePay+extraPay);
+    const overtimeBasePay=money(money(b.base1)+money(b.base2));
+    const row={basePay,overtimePay,overtimeBasePay,overtimeTier1Pay,overtimeTier2Pay,
+      overtimeTier1SupplementPay:money(overtimeTier1Pay-money(b.base1)),overtimeTier2SupplementPay:money(overtimeTier2Pay-money(b.base2)),extraPay,grossPay};
+    Object.assign(row,savings(row,b.job));
+    for(const [key,value] of Object.entries(row))result[key]=money((result[key]||0)+value);
+  }
+  return {...result,normalDate,classification:classifyDay(entry.date,contract),timeline,detail,minimumHours,
+    baseHours:c.baseHours+minimumHours,paidHours:c.baseHours+c.overtimeHours+minimumHours,
+    sickHours:entry.type==='sick'?c.nominalHours:0,sickPaidHours:entry.type==='sick'?c.baseHours:0,sickPay:entry.type==='sick'?result.basePay:0,
+    normalWorkHours:!absence?c.baseHours+minimumHours:0,normalWorkPay:!absence?result.basePay:0,
+    rateMissing:missing.size>0,missingRates:[...missing],overtimeWarnings:notes};
+}

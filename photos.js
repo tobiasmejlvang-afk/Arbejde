@@ -40,15 +40,53 @@ async function imageMime(blob) {
   throw Error('Vælg et billede i JPEG-, PNG- eller WebP-format.');
 }
 
-export async function readPhoto(id) {
-  return (await transaction('readonly', store => store.get(id))) || null;
+export function photoKey(workspace, id) {
+  if (!workspace || typeof workspace !== 'string') throw Error('Vælg et arbejdsrum til billedet.');
+  return [workspace, id];
 }
 
-export async function writePhoto(meta, blob) {
+export function legacyPhotoAllowed(meta, original) {
+  if (!original) return false;
+  try {
+    const snapshot = JSON.parse(original);
+    return snapshot.version === 1 && !snapshot.schemaVersion &&
+      snapshot.entries.some(entry => entry.photos?.some(old => old.id === meta.id && old.mime === meta.mime && old.size === meta.size));
+  } catch {return false;}
+}
+
+export async function readPhoto(meta, workspace, original) {
+  const key = photoKey(workspace, meta.id);
+  let blob = await transaction('readonly', store => store.get(key));
+  // Legacy files used bare IDs. Only the workspace that referenced an image
+  // before migration can adopt it. An imported JSON reference isn't enough.
+  if (!blob && legacyPhotoAllowed(meta, original?.())) {
+    blob = await transaction('readonly', store => store.get(meta.id));
+    if (blob) await writePhoto(meta, blob, workspace).catch(() => {});
+  }
+  if (!blob || blob.size !== meta.size || await imageMime(blob) !== meta.mime) return null;
+  return blob;
+}
+
+export async function writePhoto(meta, blob, workspace) {
   if (!/^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(meta.id) ||
       blob.size !== meta.size || await imageMime(blob) !== meta.mime) throw Error('Billedets oplysninger passer ikke til filen.');
   const image = blob.type === meta.mime ? blob : new Blob([blob], {type: meta.mime});
-  await transaction('readwrite', store => store.put(image, meta.id));
+  const key = photoKey(workspace, meta.id);
+  const existing = await transaction('readonly', store => store.get(key));
+  if (existing) {
+    const a = new Uint8Array(await existing.arrayBuffer()), b = new Uint8Array(await image.arrayBuffer());
+    if (a.length !== b.length || a.some((value, i) => value !== b[i])) throw Error('Et andet billede har samme id. Kopieringen blev stoppet.');
+    return;
+  }
+  await transaction('readwrite', store => store.add(image, key));
+}
+
+export async function copyWorkspacePhotos(state, from, to, original) {
+  for (const entry of state.entries) for (const meta of entry.photos || []) {
+    const blob = await readPhoto(meta, from, original);
+    if (!blob) throw Error('Et lokalt billede mangler. Kontoens registreringer er ikke ændret.');
+    await writePhoto(meta, blob, to);
+  }
 }
 
 async function prepare(file) {
@@ -58,7 +96,7 @@ async function prepare(file) {
   return {meta: {id, name, mime, size: file.size}, blob: file.type === mime ? file : new Blob([file], {type: mime})};
 }
 
-export function bindEntryPhotos(form, existing = [], {readRemote, onError = () => {}} = {}) {
+export function bindEntryPhotos(form, existing = [], {workspace, original, readRemote, onError = () => {}} = {}) {
   const root = form.querySelector('[data-entry-photos]');
   const photos = [...existing];
   const drafts = new Map();
@@ -85,12 +123,12 @@ export function bindEntryPhotos(form, existing = [], {readRemote, onError = () =
     if (!loading.has(meta.id)) {
       const promise = (async () => {
         let blob = drafts.get(meta.id);
-        if (!blob) blob = await readPhoto(meta.id).catch(() => null);
+        if (!blob) blob = await readPhoto(meta, workspace, original).catch(() => null);
         if (!blob && readRemote && !disposed) {
           blob = await readRemote(meta).catch(() => null);
           if (blob) {
             if (await imageMime(blob) !== meta.mime || blob.size !== meta.size) return null;
-            await writePhoto(meta, blob).catch(() => {});
+            await writePhoto(meta, blob, workspace).catch(() => {});
           }
         }
         if (!blob || disposed || !photos.some(photo => photo.id === meta.id)) return null;
@@ -150,7 +188,7 @@ export function bindEntryPhotos(form, existing = [], {readRemote, onError = () =
       const selected = photos.map(photo => ({...photo}));
       for (const meta of selected) {
         const blob = drafts.get(meta.id);
-        if (blob) await writePhoto(meta, blob);
+        if (blob) await writePhoto(meta, blob, workspace);
       }
       return selected;
     },

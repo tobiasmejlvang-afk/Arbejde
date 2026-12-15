@@ -1,7 +1,7 @@
 // Generic, local-only interpretation of positioned weekly schedule text.
 // Candidates are plans, never proof of attendance or actual worked hours.
 const DAY = 86400000;
-const WEEKDAYS = ['mandag', 'tirsdag', 'onsdag', 'torsdag', 'fredag'];
+const WEEKDAYS = ['mandag', 'tirsdag', 'onsdag', 'torsdag', 'fredag', 'lørdag', 'søndag'];
 const norm = value => String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/ø/gi, 'o').replace(/æ/gi, 'ae').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
 const unique = values => [...new Set(values.filter(Boolean))];
 const dateISO = value => new Date(value).toISOString().slice(0, 10);
@@ -23,23 +23,59 @@ function normalizePage(page, index) {
 function lines(items, tolerance = 3) {
   const result = [];
   for (const item of [...items].sort((a, b) => a.y - b.y || a.x - b.x)) {
-    let line = result.find(line => Math.abs(line.y - item.y) <= tolerance);
+    let line = result.at(-1);
+    if (line && item.y - line.y > tolerance) line = null;
     if (!line) { line = {y: item.y, items: []}; result.push(line); }
     line.items.push(item);
   }
   for (const line of result) { line.items.sort((a, b) => a.x - b.x); line.text = line.items.map(item => item.text).join(' '); }
   return result;
 }
-function findHeader(page) {
-  for (const line of lines(page.items)) {
-    const positions = WEEKDAYS.map(day => line.items.find(item => norm(item.text) === day));
-    if (positions.every(Boolean) && positions.every((item, index) => !index || item.x > positions[index - 1].x)) {
-      const remark = line.items.find(item => norm(item.text).startsWith('bemaerk'));
-      return {y: line.y, days: positions, remarkX: remark?.x ?? page.width + 1};
-    }
+const headerWeek = /\b(?:uge|week)[\s:#-]*(\d{1,2})\b(?:[\s/,-]+(20\d{2})\b)?/i;
+const nameIndex = new Map(WEEKDAYS.flatMap((name, day) => [[norm(name), day], [norm(name.slice(0, 3)), day]]));
+function tables(page) {
+  const groups = lines(page.items, 4);
+  const headers = [];
+  let previous = -1;
+  for (const [index, group] of groups.entries()) {
+    const days = group.items.flatMap(item => {
+      const day = nameIndex.get(norm(item.text));
+      return day === undefined ? [] : [{ ...item, day }];
+    });
+    if (days.length < 2 || !days.every((item, i) => !i || (item.day > days[i - 1].day && item.x > days[i - 1].x))) continue;
+    const remark = group.items.find(item => norm(item.text).startsWith('bemaerk'));
+    const title = groups.slice(previous + 1, index + 1);
+    const marker = title.findLastIndex(row => headerWeek.test(row.text));
+    const from = marker < 0 ? (previous < 0 ? 0 : index) : previous + 1 + marker;
+    if (headers.length) headers.at(-1).end = from;
+    const unknownHeaders = group.items.filter(item => item.x > days[0].x && (!remark || item.x < remark.x) && !nameIndex.has(norm(item.text)));
+    const columns = [...days, ...unknownHeaders].sort((a,b) => a.x - b.x);
+    headers.push({ index, end: groups.length, days, columns, remarkX: remark?.x ?? (page.width || Infinity) + 1,
+      title: groups.slice(from, index + 1).map(row => row.text).join(' '),
+      ocr: page.items.some(item => item.origin === 'ocr'), uncertain: Boolean(unknownHeaders.length) });
+    previous = index;
   }
-  return null;
+  return headers.map((header, i) => ({ page, header, rows: groups.slice(header.index + 1, header.end), table: i }));
 }
+
+function readCell(cell) {
+  const ranges = [...cell.matchAll(/\b([01]?\d|2[0-3])[:.]([0-5]\d)\s*(?:-|–|—|til)\s*([01]?\d|2[0-3])[:.]([0-5]\d)\b/gi)];
+  const warnings = [];
+  let start = '', end = '';
+  if (ranges.length === 1) {
+    const [match, h1, m1, h2, m2] = ranges[0];
+    start = h1.padStart(2, '0') + ':' + m1;
+    end = h2.padStart(2, '0') + ':' + m2;
+    cell = cell.replace(match, '').trim();
+    warnings.push('Kontrollér de angivne plantider mod kilden.');
+  }
+  if (/\d[:.]\d/.test(cell)) {
+    warnings.push('Tidsangivelsen er ikke entydig. Ret rækken ud fra originalen.');
+    return { person: '', start: '', end: '', warnings };
+  }
+  return { person: cell, start, end, warnings };
+}
+
 function rosterFromPage(page) {
   const grouped = lines(page.items);
   if (!grouped.length) return [];
@@ -83,64 +119,84 @@ function namesInCell(text, roster) {
 }
 
 export function parseSchedule(document, options = {}) {
-  const input = Array.isArray(document) ? {pages: document} : document || {};
+  const input = Array.isArray(document) ? { pages: document } : document || {};
   const fileName = options.fileName || input.filename || input.fileName || '';
   const fileHash = options.fingerprint || input.fingerprint || '';
   const pages = (input.pages || []).map(normalizePage);
-  const layouts = pages.map(page => ({page, header: findHeader(page)}));
-  const main = layouts.find(layout => layout.header);
-  const headerText = main ? lines(main.page.items.filter(item => item.y < main.header.y + 2)).map(line => line.text).join(' ') : '';
-  const headerWeek = headerText.match(/uge\s*:?\s*(\d{1,2})(?:\s+(20\d{2}))?/i);
+  const layouts = pages.flatMap(tables);
+  const assignedPages = new Set(layouts.map(layout => layout.page.page));
+  const warnings = (input.warnings || []).map(warning => typeof warning === 'string' ? warning : String(warning.message || warning));
   const fileWeek = fileName.match(/(?:uge|week)[_\s-]*(\d{1,2})(?:[_\s-]+(20\d{2}))?/i);
-  const headerYear = headerWeek?.[2] || headerText.match(/\b(20\d{2})\b/)?.[1];
   const fileYear = fileWeek?.[2] || fileName.match(/(?:^|[_\s-])(20\d{2})(?:[_\s.-]|$)/)?.[1];
-  const week = Number(options.week ?? headerWeek?.[1] ?? fileWeek?.[1]) || null;
-  const year = Number(options.year ?? headerYear ?? fileYear) || null;
-  const yearSource = options.year != null ? 'override' : headerYear ? 'header' : fileYear ? 'filename' : 'missing';
-  const weekSource = options.week != null ? 'override' : headerWeek ? 'header' : fileWeek ? 'filename' : 'missing';
-  const monday = weekMonday(year, week), warnings = (input.warnings || []).map(warning => typeof warning === 'string' ? warning : String(warning.message || warning));
-  if (!main) warnings.push('Ingen tabel med kolonnerne mandag til fredag blev fundet.');
-  if (!monday) warnings.push('Ugen og året mangler eller er ugyldige. Angiv dem før import.');
-  if (yearSource === 'filename') warnings.push('Årstallet er læst fra filnavnet. Kontrollér datoerne.');
-  if (headerWeek && fileWeek && Number(headerWeek[1]) !== Number(fileWeek[1])) warnings.push('Ugen i tabellen afviger fra filnavnet. Kontrollér datoerne.');
-  const availability = layouts.filter(layout => !layout.header && layout.page.items.length).flatMap(layout => rosterFromPage(layout.page)).map(record => ({...record, week, year, source: {...record.source, fileName, ...(fileHash ? {fileHash} : {})}}));
+  if (!layouts.length) warnings.push('Ingen tabel med mindst to tydelige ugedagskolonner blev fundet.');
+  const availability = pages.filter(page => !assignedPages.has(page.page) && page.items.length && !page.items.some(item => item.origin === 'ocr'))
+    .flatMap(rosterFromPage).map(record => ({ ...record, source: { ...record.source, fileName, ...(fileHash ? { fileHash } : {}) } }));
   const roster = unique(availability.map(record => record.person));
-  const candidates = [];
-  for (const {page, header} of layouts.filter(layout => layout.header)) {
-    const leftEdge = header.days[0].x - 3;
-    const rowLabels = lines(page.items.filter(item => item.y > header.y + 4 && item.x < leftEdge)).filter(line => line.text.trim());
-    const orphanRemarks = lines(page.items.filter(item => item.y > header.y + 4 && item.x >= header.remarkX - 3 && !rowLabels.some(label => Math.abs(label.y - item.y) <= 4)));
-    for (const remark of orphanRemarks) warnings.push(`Generel bemærkning uden sikker person/dato: ${remark.text}`);
-    for (const [rowIndex, label] of rowLabels.entries()) {
-      const number = label.text.match(/^vogn\s*(\d+[A-Za-z-]*)$/i)?.[1];
-      if (/^(?:uge|vogn\s*nr|side)\b/i.test(label.text)) continue;
-      const rowItems = page.items.filter(item => Math.abs(item.y - label.y) <= 4);
-      const remark = rowItems.filter(item => item.x >= header.remarkX - 3).sort((a, b) => a.x - b.x).map(item => item.text).join(' ');
-      for (const [dayIndex, day] of header.days.entries()) {
-        const endX = (header.days[dayIndex + 1]?.x ?? header.remarkX) - 3;
-        const cell = rowItems.filter(item => item.x >= day.x - 3 && item.x < endX).sort((a, b) => a.x - b.x).map(item => item.text).join(' ').trim();
+  const candidates = [], weeks = [];
+  for (const { page, header, rows, table } of layouts) {
+    const printed = header.title.match(headerWeek);
+    const printedYear = printed?.[2] || header.title.match(/\b(20\d{2})\b/)?.[1];
+    const previous = weeks.at(-1);
+    const hints = !previous;
+    const week = Number(printed?.[1] || (hints && (options.week || fileWeek?.[1]))) || null;
+    const weekSource = printed ? 'header' : !hints || !week ? 'missing' : options.week ? 'override' : 'filename';
+    let year = Number(printedYear || (hints && (options.year || fileYear))) || null;
+    let yearSource = printedYear ? 'header' : !year ? 'missing' : options.year ? 'override' : 'filename';
+    if (!year && previous?.year && previous.week && week && (week >= previous.week || (previous.week >= 52 && week === 1))) {
+      year = previous.year + Number(week < previous.week);
+      yearSource = 'inferred';
+    }
+    const monday = weekMonday(year, week);
+    const dateWarnings = [];
+    if (monday === null) dateWarnings.push('Ugen og året mangler eller er ugyldige. Angiv datoen før import.');
+    if (yearSource === 'filename' || weekSource === 'filename') dateWarnings.push('Uge eller år er læst fra filnavnet. Kontrollér datoerne.');
+    if (yearSource === 'inferred') dateWarnings.push('År er foreslået ud fra forrige tabel. Kontrollér årsskiftet.');
+    if (hints && ((printed && fileWeek && Number(printed[1]) !== Number(fileWeek[1])) || (printedYear && fileYear && printedYear !== fileYear)))
+      dateWarnings.push('Tabellen afviger fra filnavnet. Kontrollér datoerne.');
+    if (hints && ((options.week && Number(options.week) !== week) || (options.year && Number(options.year) !== year)))
+      dateWarnings.push('Tabellens oplysninger afviger fra din indtastning. Kontrollér datoerne.');
+    if (header.ocr) dateWarnings.push('OCR kan aflæse forkert. Bekræft dato, vogn, tider og bemanding i originalen.');
+    if (header.uncertain) dateWarnings.push('Ukendte kolonneoverskrifter er udeladt. Kontrollér tabellen.');
+    warnings.push(...dateWarnings);
+    weeks.push({ week, year, weekSource, yearSource, weekStart: monday === null ? '' : dateISO(monday), weekEnd: monday === null ? '' : dateISO(monday + 6 * DAY) });
+    const leftEdge = header.days[0].x - 5;
+    for (const [rowIndex, row] of rows.entries()) {
+      const label = row.items.filter(item => item.x < leftEdge).map(item => item.text).join(' ').trim();
+      const remark = row.items.filter(item => item.x >= header.remarkX - 5).map(item => item.text).join(' ');
+      if (!label) {
+        if (remark) warnings.push(`Generel bemærkning uden sikker person/dato: ${remark}`);
+        else warnings.push(`Side ${page.page} har en række uden vogn eller arbejdssted. Kontrollér originalen.`);
+        continue;
+      }
+      if (/^(?:uge|vogn\s*nr|side)\b/i.test(label)) continue;
+      const number = label.match(/^vogn\s*(\d+[A-Za-z-]*)$/i)?.[1];
+      for (const [index, day] of header.columns.entries()) {
+        if (day.day === undefined) continue;
+        const endX = (header.columns[index + 1]?.x ?? header.remarkX) - 5;
+        const cell = row.items.filter(item => item.x >= day.x - 5 && item.x < endX).map(item => item.text).join(' ').trim();
         if (!cell) continue;
-        const kind = /^(ingen|ubemandet)$/i.test(cell) ? 'unassigned' : /^[?\s]+$/.test(cell) ? 'unknown' : 'work';
-        const found = kind === 'work' ? namesInCell(cell, roster) : {people: [], uncertain: true};
-        const candidateWarnings = [];
-        if (!monday) candidateWarnings.push('Dato skal vælges.');
-        if (yearSource === 'filename') candidateWarnings.push('År fra filnavn – kontrollér dato.');
-        if (kind === 'unassigned') candidateWarnings.push('Vognen er uden angivet bemanding; dette er ikke en fridag.');
+        const parsed = readCell(cell), person = parsed.person;
+        const kind = /^(ingen|ubemandet)$/i.test(person) ? 'unassigned' : !person || /^[?\s]+$/.test(person) ? 'unknown' : 'work';
+        const found = kind === 'work' ? namesInCell(person, roster) : { people: [], uncertain: true };
+        const candidateWarnings = [...dateWarnings, ...parsed.warnings];
+        if (kind === 'unassigned') candidateWarnings.push('Vognen er uden angivet bemanding. Det viser ikke en fridag.');
         if (kind === 'unknown') candidateWarnings.push('Personen er ukendt i planen.');
         if (kind === 'work' && found.uncertain) candidateWarnings.push('Kontrollér navne og bemanding mod kilden.');
-        if (remark) candidateWarnings.push('Rækken har en fælles bemærkning; kontrollér hvilken dag den gælder.');
-        if (rowItems.some(item => item.origin === 'annotation')) candidateWarnings.push('Rækken indeholder en udfyldt PDF-annotation. Kontrollér den.');
-        const vehicle = number || label.text;
-        const source = {fileName, ...(fileHash ? {fileHash} : {}), page: page.page, row: rowIndex + 1, week, year};
-        const date = monday === null ? '' : dateISO(monday + dayIndex * DAY);
-        candidates.push({id: stableId(`${fileHash || fileName}|${page.page}|${rowIndex}|${dayIndex}|${vehicle}|${cell}`), date, person: cell, people: found.people, vehicle, task: number ? '' : label.text, route: '', start: '', end: '', kind, status: kind === 'work' ? 'assigned' : kind, absenceCode: '', notes: remark, source, confidence: kind !== 'work' || !monday ? 'low' : candidateWarnings.length ? 'medium' : 'high', warnings: candidateWarnings, needsReview: candidateWarnings.length > 0});
+        if (!number) candidateWarnings.push('Kontrollér om rækkeetiketten betegner et arbejdssted, en opgave eller en vogn.');
+        if (remark) candidateWarnings.push('Rækken har en fælles bemærkning. Kontrollér hvilken dag den gælder.');
+        if (row.items.some(item => item.origin === 'annotation')) candidateWarnings.push('Rækken indeholder en udfyldt PDF-annotation. Kontrollér den.');
+        const vehicle = number || label;
+        const source = { fileName, ...(fileHash ? {fileHash} : {}), page: page.page, row: rowIndex + 1, week, year };
+        const date = monday === null ? '' : dateISO(monday + day.day * DAY);
+        candidates.push({ id: stableId(`${fileHash || fileName}|${page.page}|${table}|${rowIndex}|${day.day}|${vehicle}|${cell}`), date, person, people: found.people, vehicle, task: number ? '' : label, route: '', start: parsed.start, end: parsed.end, kind, status: kind === 'work' ? 'assigned' : kind, absenceCode: '', notes: remark, source, confidence: kind !== 'work' || monday === null || header.ocr ? 'low' : candidateWarnings.length ? 'medium' : 'high', warnings: candidateWarnings, needsReview: candidateWarnings.length > 0 });
       }
     }
   }
-  if (candidates.length) warnings.push('Planen angiver ingen faktiske arbejdstider. Start og slut skal registreres særskilt.');
+  if (candidates.length) warnings.push('Plantider er vejledende. Registrér arbejdstiden særskilt.');
   if (availability.some(record => record.note)) warnings.push('Personalelistens sidenoter har ukendt betydning og bliver ikke til vagter eller fravær.');
-  const meta = {week, year, weekStart: monday === null ? '' : dateISO(monday), weekEnd: monday === null ? '' : dateISO(monday + 6 * DAY), yearSource, weekSource, pageCount: pages.length, assignmentPages: layouts.filter(layout => layout.header).map(layout => layout.page.page), blankPages: pages.filter(page => !page.items.length).map(page => page.page)};
-  return {candidates, people: unique([...roster, ...candidates.filter(candidate => candidate.kind === 'work').flatMap(candidate => candidate.people)]), vehicles: unique(candidates.map(candidate => candidate.vehicle)), availability, warnings: unique(warnings), meta, week, year};
+  const meta = { ...(weeks[0] || {week: null, year: null, weekStart: '', weekEnd: '', yearSource: 'missing', weekSource: 'missing'}), weeks, pageCount: pages.length, assignmentPages: [...assignedPages], blankPages: pages.filter(page => !page.items.length).map(page => page.page) };
+  const { week, year } = meta;
+  return { candidates, people: unique([...roster, ...candidates.filter(candidate => candidate.kind === 'work').flatMap(candidate => candidate.people)]), vehicles: unique(candidates.map(candidate => candidate.vehicle)), availability: availability.map(a => ({...a, week, year})), warnings: unique(warnings), meta, week, year };
 }
 
 function oneEdit(a, b) {
@@ -158,7 +214,11 @@ export function matchSchedulePerson(candidate, query) {
   const needle = norm(query), names = unique([...(candidate.people || []), candidate.person]);
   if (!needle) return {match: true, kind: 'contains', needsReview: false, matchedName: ''};
   const exact = names.find(name => norm(name) === needle);
-  if (exact) return {match: true, kind: 'exact', needsReview: false, matchedName: exact};
+  if (exact) {
+    const strict = name => String(name).normalize('NFC').trim().toLocaleLowerCase('da-DK');
+    const changed = strict(exact) !== strict(query);
+    return {match: true, kind: changed ? 'similar' : 'exact', needsReview: changed, matchedName: exact};
+  }
   const contains = names.find(name => ` ${norm(name)} `.includes(` ${needle} `));
   if (contains) return {match: true, kind: 'contains', needsReview: true, matchedName: contains};
   const similar = names.find(name => oneEdit(norm(name), needle));

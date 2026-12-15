@@ -1,10 +1,10 @@
-import {validateState} from './domain.js';
+import {migrateState} from './storage-migration.js';
 
 const MAX_ATTEMPTS = 4;
 const DISPOSED = Object.freeze({state: 'idle', reason: 'disposed'});
 
 function canonicalDocument(document) {
-  const result = validateState(document);
+  const result = migrateState(document);
   if (!result.ok) throw new Error('Synkroniseringen indeholder ugyldige arbejdsdata.');
   return JSON.stringify(result.state, (_key, value) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
@@ -19,7 +19,8 @@ async function fingerprint(canonical) {
 }
 
 function validRevision(revision) {
-  return (Number.isSafeInteger(revision) && revision >= 0) || (typeof revision === 'string' && revision.length > 0);
+  // Supabase's workspace table has a strictly positive integer revision.
+  return Number.isSafeInteger(revision) && revision > 0;
 }
 
 function readMetadata(storage, metaKey) {
@@ -42,7 +43,8 @@ function remoteSnapshot(row) {
 
 export function createCloudSync({
   remote, storage, metaKey, readState, applyState, canApply = () => true,
-  hasLocal = document => document != null, onStatus = () => {}, uploadPhotos = async () => {}
+  hasLocal = document => document != null, onStatus = () => {}, uploadPhotos = async () => {},
+  preserveCloud = () => {}
 }) {
   let base = readMetadata(storage, metaKey);
   let conflict = null;
@@ -71,9 +73,23 @@ export function createCloudSync({
   }
 
   function saveBase(revision, hash) {
-    base = {revision, fingerprint: hash};
+    const stored = readMetadata(storage, metaKey);
+    if (stored && stored.revision > revision) throw new Error('Arbejde: En anden fane har allerede en nyere version. Synkronisér igen.');
+    const next = {revision, fingerprint: hash};
+    storage.setItem(metaKey, JSON.stringify(next));
+    base = next;
     conflict = null;
-    storage.setItem(metaKey, JSON.stringify(base));
+  }
+
+  function revisionBlocked(cloud) {
+    const stored = readMetadata(storage, metaKey);
+    if (stored && (!base || stored.revision > base.revision)) base = stored;
+    if (!base) return false;
+    if (!cloud || cloud.revision < base.revision) {
+      conflict = null;
+      return true;
+    }
+    return false;
   }
 
   function showConflict(local, cloud, reason = 'both-changed') {
@@ -81,11 +97,11 @@ export function createCloudSync({
     return report('conflict', {revision: cloud.revision, reason});
   }
 
-  function pull(local, cloud, hash) {
+  function pull(local, cloud, hash, replaceWorkspace = false) {
     if (!canApply()) return report('blocked', {reason: 'local-busy'});
     if (disposed) return DISPOSED;
     if (!sameLocal(local, readLocal())) return null;
-    if (applyState(JSON.parse(cloud.canonical)) !== true) return report('blocked', {reason: 'local-write-failed'});
+    if (applyState(JSON.parse(cloud.canonical), {replaceWorkspace}) !== true) return report('blocked', {reason: 'local-write-failed'});
     if (disposed) return DISPOSED;
     saveBase(cloud.revision, hash);
     return report('synced', {revision: cloud.revision});
@@ -96,10 +112,12 @@ export function createCloudSync({
     if (await uploadPhotos(document) === false) throw new Error('Billederne kunne ikke synkroniseres.');
     if (disposed) return DISPOSED;
     if (!sameLocal(local, readLocal())) return null;
+    if (revisionBlocked(cloud)) return report('blocked', {reason: 'revision-lost'});
     const row = await remote.write(document, cloud?.revision ?? null);
     if (disposed) return DISPOSED;
     if (row === null) return null;
     const written = remoteSnapshot(row);
+    if (written.revision <= (cloud?.revision ?? 0)) throw new Error('Arbejde: Skyen bekræftede ikke en nyere revision.');
     if (written.canonical !== local.canonical) throw new Error('Skyen bekræftede en anden udgave af arbejdsdataene.');
     saveBase(written.revision, hash);
     if (!sameLocal(local, readLocal())) return null;
@@ -118,6 +136,7 @@ export function createCloudSync({
       ]);
       if (disposed) return DISPOSED;
       if (!sameLocal(local, readLocal())) continue;
+      if (revisionBlocked(cloud)) return report('blocked', {reason: 'revision-lost'});
 
       let result;
       if (cloud === null) {
@@ -129,6 +148,8 @@ export function createCloudSync({
       } else if (localHash === cloudHash) {
         saveBase(cloud.revision, cloudHash);
         return report('synced', {revision: cloud.revision});
+      } else if (cloud.revision === base?.revision && base.fingerprint !== cloudHash) {
+        return showConflict(local, cloud, 'revision-reused');
       } else if (base?.fingerprint === cloudHash) {
         result = await push(local, cloud, localHash);
       } else if (base?.fingerprint === localHash) {
@@ -154,7 +175,10 @@ export function createCloudSync({
     const hash = await fingerprint(choice === 'cloud' ? cloud.canonical : local.canonical);
     if (disposed) return DISPOSED;
     if (!sameLocal(local, readLocal())) return reconcile();
-    const result = choice === 'cloud' ? pull(local, cloud, hash) : await push(local, cloud, hash);
+    if (revisionBlocked(cloud)) return report('blocked', {reason: 'revision-lost'});
+    if (!canApply()) return report('blocked', {reason:'local-busy'});
+    if (choice === 'device') preserveCloud(cloud.canonical);
+    const result = choice === 'cloud' ? pull(local, cloud, hash, true) : await push(local, cloud, hash);
     return result ?? reconcile();
   }
 
@@ -189,12 +213,18 @@ export function createCloudSync({
     scheduled = setTimeout(() => { void sync(); }, 250);
   }
 
-  function resolve(choice) {
+  function prepareResolution(choice) {
+    // Capture what was visible before the user opened the confirmation
+    // dialog. Background polling can replace "conflict" during that dialog.
     const reviewed = conflict;
-    return enqueue(() => {
+    return () => enqueue(() => {
       if (choice !== 'cloud' && choice !== 'device') throw new Error('Ugyldigt valg af data til synkronisering.');
       return resolveConflict(choice, reviewed);
     });
+  }
+
+  function resolve(choice) {
+    return prepareResolution(choice)();
   }
 
   function dispose() {
@@ -204,5 +234,5 @@ export function createCloudSync({
     scheduled = null;
   }
 
-  return {sync, schedule, resolve, dispose};
+  return {sync, schedule, resolve, prepareResolution, dispose};
 }

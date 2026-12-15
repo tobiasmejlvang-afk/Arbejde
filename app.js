@@ -1,14 +1,18 @@
+import {effectiveJob} from './payroll.js';
+import {payrollWorkspace,bindPayroll,payAlerts} from './payroll-ui.js';
 import {todayISO,uid,emptyState,demoState,defaultJob,calculateAll,summarize,validateEntry,validateState,weekStart,addDays,monthRange,payPeriod,money,hours,dateLabel,isPlannedRestDay,dailyNorm} from './domain.js';
 import {renderCalendar,renderJobs,renderWork,renderSettings,renderCreate,renderRoutes,bindPanels} from './panels.js';
 import {brandArt,renderOverview,renderDailyWorkspace,renderWageWorkspace,renderAbsenceWorkspace,renderStatisticsWorkspace,renderExportWorkspace} from './experience.js';
 import {renderDirectory,bindDirectory} from './directory-ui.js';
 import {renderWasteCentres,bindWasteCentres} from './waste-centres-ui.js';
 import {validateDirectory,mergeDirectoryState} from './directory-domain.js';
-import {renderScheduleImport,bindScheduleImport} from './schedule-import-ui.js';
+import {renderScheduleImport,bindScheduleImport,schedulePending} from './schedule-import-ui.js';
 import {createTimerController} from './timer-controller.js';
 import {createDataStore} from './data-store.js';
 import {createCloudAccount} from './cloud-account.js';
-import {bindEntryPhotos} from './photos.js';
+import {bindEntryPhotos,copyWorkspacePhotos} from './photos.js';
+import {registerUpdates,cacheVersion} from './pwa-update.js';
+import {batchControls, batchFromForm, bindPauses, breakControls, showBatch, updateBatchControls, updatePauses} from './entry-batch.js';
 import {plansForDate,entryForPlan,renderTimerHeader,renderDaySummary,renderDailyTools} from './daily-tools.js';
 
 const KEY='arbejde.data.v1';
@@ -61,7 +65,13 @@ function modal(title,html,onSubmit,{submitLabel='Gem ændringer',guardData=true}
 }
 function formError(message){const node=editor.querySelector('#form-errors');if(node){node.hidden=false;node.textContent=message;node.scrollIntoView({block:'nearest'});}else toast(message);return false;}
 function showConfirm(title,description,callback){modal(title,`<p class="muted">${escape(description)}</p>`,()=>callback(),{submitLabel:'Bekræft'});}
-function ctx(){return {get state(){return state;},get needsRecovery(){return dataStore.needsRecovery||dataStore.readBlocked;},calcs,view,calendarDate,escape,save,navigate,openEntry,openPlannedEntry,timer,get isDemo(){return demoMode;},get syncCard(){return cloudAccount?.render()||'';},get dailyToolsHTML(){return renderDailyTools(this);},get daySummaryHTML(){return renderDaySummary(this);},toast,modal,closeModal,render,showConfirm,isInstalled:isAppInstalled(),setCalendarDate:date=>{calendarDate=date;render();},icon,types,schemes,periodMode,periodDate,jobFilter:reportJobFilter(),rows:selectedRows(),range:periodRange(),job:activeJob(),entryTable};}
+function ctx(){return {get state(){return state;},get needsRecovery(){return dataStore.needsRecovery||dataStore.readBlocked;},calcs,view,calendarDate,escape,save,navigate,openEntry,openPlannedEntry,timer,get isDemo(){return demoMode;},
+  get syncCard(){return (cloudAccount?.render()||'')+snapshotPanel();},
+  get migrationStatus(){return dataStore.migrationStatus;},
+  get syncStatus(){return cloudAccount?.status||'Kun på enheden';},
+  get cacheVersion(){return cacheVersion;},
+  get restoreBackup(){return restoreWorkspace;},
+  get dailyToolsHTML(){return renderDailyTools(this);},get daySummaryHTML(){return renderDaySummary(this);},toast,modal,closeModal,render,showConfirm,isInstalled:isAppInstalled(),setCalendarDate:date=>{calendarDate=date;render();},icon,types,schemes,periodMode,periodDate,jobFilter:reportJobFilter(),rows:selectedRows(),range:periodRange(),job:activeJob(),entryTable};}
 const options=(items,value)=>items.map(([v,label])=>`<option value="${escape(v)}" ${String(v)===String(value)?'selected':''}>${escape(label)}</option>`).join('');
 const field=(name,label,value='',type='text',extra='')=>`<label class="field">${label}<input name="${name}" type="${type}" value="${escape(value)}" ${extra}></label>`;
 const select=(name,label,items,value,extra='')=>`<label class="field">${label}<select name="${name}" ${extra}>${options(items,value)}</select></label>`;
@@ -71,7 +81,7 @@ function reportJobFilter(){return periodMode==='pay'?(activeJob()?.id||''):jobFi
 function selectedRows(){const range=periodRange(),filter=reportJobFilter();return calcs.filter(c=>c.entry.date>=range.start&&c.entry.date<=range.end&&(!filter||c.entry.jobId===filter));}
 function header(title,subtitle,actions=''){return `<div class="page-heading"><div><div class="section-label">DIT PERSONLIGE ARBEJDSRUM</div><h1>${title}</h1><p>${subtitle}</p></div>${actions}</div>`;}
 function entryTable(rows,limit=6){return rows.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Dato / registrering</th><th>Tur & vogn</th><th>Arbejdet</th><th>Betalte timer</th><th>Overarbejde</th><th></th></tr></thead><tbody>${rows.slice(0,limit).map(c=>`<tr><td><div class="table-title">${escape(dateLabel(c.entry.date))}</div><span class="muted small">${escape(types[c.entry.type])}</span></td><td><div>${escape(c.entry.route||'—')}</div><span class="muted small">${escape(c.entry.vehicle?`Vogn ${c.entry.vehicle}`:'—')}</span></td><td>${hours(c.actualHours)}</td><td>${hours(c.paidHours)}</td><td><span class="${c.overtimeHours?'text-amber':'muted'}">${hours(c.overtimeHours)}</span></td><td><button class="icon-button" data-edit="${escape(c.entry.id)}" aria-label="Rediger ${escape(dateLabel(c.entry.date))}">${icon('edit',17)}</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty-state">${icon('calendar',32)}<h3>Her begynder dit overblik</h3><p>Registrér din første arbejdsdag.<br>Timer, overarbejde og løn følger automatisk med.</p><button class="button secondary" data-action="new">${icon('plus',17)} Tilføj arbejdsdag</button></div>`;}
-function renderDashboard(){return renderOverview(ctx());}
+function renderDashboard(){return payAlerts(ctx())+renderOverview(ctx());}
 function renderDaily(){return renderDailyWorkspace(ctx());}
 function render(){
   if(!nav.some(([id])=>id===view))view='overblik';
@@ -83,10 +93,10 @@ function render(){
   root.classList.toggle('compact-workspace',Boolean(preferences.compact));
   root.classList.toggle('reduce-motion',Boolean(preferences.reduceMotion));
   calcs=calculateAll(state);
-  const page={overblik:renderDashboard,daglig:renderDaily,loen:()=>renderWageWorkspace(ctx()),kalender:()=>renderCalendar(ctx()),planimport:()=>renderScheduleImport(ctx()),arbejde:()=>renderWork(ctx()),opret:()=>renderCreate(ctx()),job:()=>renderJobs(ctx()),fravaer:()=>renderAbsenceWorkspace(ctx()),vogntur:()=>renderDirectory(ctx()),ture:()=>renderRoutes(ctx()),affaldscentre:()=>renderWasteCentres(ctx()),statistik:()=>renderStatisticsWorkspace(ctx()),eksport:()=>renderExportWorkspace(ctx()),indstillinger:()=>renderSettings(ctx())}[view]();
+  const page={overblik:renderDashboard,daglig:renderDaily,loen:()=>payrollWorkspace(ctx()),kalender:()=>renderCalendar(ctx()),planimport:()=>renderScheduleImport(ctx()),arbejde:()=>renderWork(ctx()),opret:()=>renderCreate(ctx()),job:()=>renderJobs(ctx()),fravaer:()=>renderAbsenceWorkspace(ctx()),vogntur:()=>renderDirectory(ctx()),ture:()=>renderRoutes(ctx()),affaldscentre:()=>renderWasteCentres(ctx()),statistik:()=>renderStatisticsWorkspace(ctx()),eksport:()=>renderExportWorkspace(ctx()),indstillinger:()=>renderSettings(ctx())+'<details class="pay-detail"><summary>Teknisk kontrol</summary><button class="button secondary" data-pay="lab">Quality Lab</button></details>'}[view]();
   const navItem=([id,art,label])=>`<a href="#${id}" aria-label="${escape(label)}" title="${escape(label)}" ${view===id?'aria-current="page"':''} class="nav-link ${view===id?'active':''}">${brandArt(art,'nav-art')}<span>${label}</span>${id==='opret'?'<kbd>+</kbd>':''}</a>`;
   app.innerHTML=`<div class="app-frame ${menuOpen?'drawer-open':''}"><button class="drawer-scrim" data-action="close-menu" aria-label="Luk menu" ${menuOpen?'':'hidden'}></button><aside class="sidebar"><a class="brand" href="#overblik"><img src="./assets/brand/monogram.png" alt=""><span>Arbejde<small>Tid & Løn</small></span></a><div class="workspace-label">DIT ARBEJDSRUM</div><nav aria-label="Hovedmenu"><div class="nav-group">${nav.slice(0,4).map(navItem).join('')}</div><div class="workspace-label nav-section-label">ARBEJDE & PLANLÆGNING</div><div class="nav-group">${nav.slice(4,12).map(navItem).join('')}</div><div class="workspace-label nav-section-label">DIN APP</div><div class="nav-group">${nav.slice(12).map(navItem).join('')}</div></nav><div class="sidebar-bottom"><div class="local-note"><span class="status-dot"></span><div>${cloudAccount?.user?'Personligt arbejdsrum':'Personligt & lokalt'}<small>${cloudAccount?.user?'Dine gemte data følger din konto':'Dit arbejde bliver på din enhed'}</small></div></div><button class="profile" data-nav="indstillinger"><span class="avatar">${escape((state.settings.name||'M').slice(0,1).toUpperCase())}</span><span>${escape(state.settings.name||'Min profil')}<small>${escape(state.directory?.name||'Mit arbejdsrum')}</small></span>${icon('chevron',16)}</button></div></aside><div class="main-shell"><header class="topbar"><div class="topbar-left"><button class="icon-button menu-toggle" data-action="toggle-menu" aria-label="Åbn menu" aria-expanded="${menuOpen}">☰</button><a class="topbar-brand" href="#overblik"><img src="./assets/brand/logo-horizontal.png" alt="Arbejde – Tid & Løn"></a><div class="breadcrumb">Mit arbejdsrum ${icon('chevron',12)} <b>${escape(nav.find(n=>n[0]===view)?.[2])}</b></div></div><div class="topbar-right">${renderTimerHeader(ctx())}<span class="topbar-date">${escape(dateLabel(todayISO(),{weekday:'short',day:'numeric',month:'long',year:'numeric'}))}</span><span class="saved-indicator ${storageProblem?'unsaved':''}"><span class="status-dot"></span>${demoMode?'Demovisning':storageProblem?'Ikke gemt':cloudAccount?.user?'Gemt på enheden · Konto':'Gemt på enheden'}</span><button class="avatar small-avatar" data-nav="indstillinger" aria-label="Åbn profil">${escape((state.settings.name||'M').slice(0,1).toUpperCase())}</button></div></header><main id="main" tabindex="-1">${demoMode?`<div class="notice demo-notice"><span><b>Demovisning</b> · Eksempeldata. Ændringer gemmes ikke.</span><button class="text-button" data-action="exit-demo">Til mine egne data ${icon('arrow',15)}</button></div>`:!state.entries.length?`<div class="notice welcome-notice"><span><span class="status-dot"></span>Dit arbejdsrum er klar. Tilføj dine satser og registrér den første dag.</span><button class="text-button" data-action="demo">Prøv demovisning ${icon('arrow',15)}</button></div>`:''}${storageProblem?`<div class="notice error-notice" role="alert">${escape(storageProblem)}${dataStore.rawRecovery!==null?'<button class="text-button" data-action="download-original">Download oprindelige data</button>':''}<button class="text-button" data-nav="eksport">Åbn backup</button></div>`:''}${page}</main><footer class="app-footer"><span>Arbejde <b>· Tid & Løn</b></span><span>Dit personlige arbejdsrum</span></footer></div><nav class="mobile-nav" aria-label="Hurtig navigation">${nav.slice(0,4).map(([id,art,label])=>`<a href="#${id}" class="${view===id?'active':''}" ${view===id?'aria-current="page"':''}>${brandArt(art)}<span>${label}</span></a>`).join('')}<button data-action="toggle-menu" aria-label="Åbn alle sider" aria-expanded="${menuOpen}">${brandArt('settings')}<span>Mere</span></button></nav></div>`;
-  bindRoot();bindPanels(ctx());bindDirectory(ctx());bindScheduleImport(ctx());bindWasteCentres(ctx());timer.attach();
+  bindRoot();bindPanels(ctx());bindPayroll(ctx());bindDirectory(ctx());bindScheduleImport(ctx());bindWasteCentres(ctx());timer.attach();
 }
 function openPlannedEntry(plan,date){
   if(!plan)return;
@@ -94,7 +104,7 @@ function openPlannedEntry(plan,date){
   const existing=entryForPlan(state,plan,date);if(existing){openEntry(existing.id);return;}
   const kind=plan.kind||'work';
   if(!types[kind]){modal('Oplysning fra vagtplan',`<p>${escape(plan.title||'Bemanding ikke afklaret')}</p><p class="muted">Denne plan kan ses i kalenderen. Afklar bemandingen, før du registrerer en arbejdsdag.</p>`,()=>true);return;}
-  openEntry(null,{date,jobId:plan.jobId,scheme:plan.scheme,type:kind,restDay:plan.restDay===true||isPlannedRestDay(state,plan.jobId,date),start:plan.start||'',end:plan.end||'',...(plan.start&&plan.end?{normalStart:plan.start,normalEnd:plan.end}:{}),vehicle:plan.vehicle||'',route:plan.route||'',driver:plan.driver||state.settings.defaultDriver||'',colleague:plan.colleague||'',crew:plan.crew||'Alene',planId:plan.id,notes:plan.title||''});
+  openEntry(null,{date,jobId:plan.jobId,scheme:plan.scheme,type:kind,restDay:plan.restDay===true||isPlannedRestDay(state,plan.jobId,date),start:plan.start||'',end:plan.end||'',...(plan.breakMinutes!=null?{breakMinutes:plan.breakMinutes}:{}),...(plan.start&&plan.end?{normalStart:plan.start,normalEnd:plan.end}:{}),vehicle:plan.vehicle||'',route:plan.route||'',driver:plan.driver||state.settings.defaultDriver||'',colleague:plan.colleague||'',crew:plan.crew||'Alene',planId:plan.id,notes:plan.title||''});
 }
 function finishTimer(){
   const current=timer.snapshot();if(!current)return;
@@ -124,18 +134,32 @@ document.querySelectorAll('[data-timer-action]').forEach(button=>button.onclick=
 document.querySelectorAll('[data-planned-entry]').forEach(button=>button.onclick=()=>openPlannedEntry(state.plans.find(p=>p.id===button.dataset.plannedEntry),button.dataset.planDate));document.querySelectorAll('[data-action="toggle-menu"]').forEach(b=>b.onclick=()=>{menuOpen=!menuOpen;render();});document.querySelector('[data-action="close-menu"]')?.addEventListener('click',()=>{menuOpen=false;render();});document.querySelector('[data-action="install-app"]')?.addEventListener('click',installApp);document.querySelectorAll("[data-height]").forEach(node=>node.style.height=Number(node.dataset.height)+"%");document.querySelectorAll('[data-nav]').forEach(b=>b.onclick=()=>navigate(b.dataset.nav));document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>openEntry(b.dataset.edit));document.querySelectorAll('[data-type]').forEach(b=>b.onclick=()=>openEntry(null,{type:b.dataset.type}));document.querySelectorAll('[data-day]').forEach(b=>b.onclick=()=>openEntry(null,{date:b.dataset.day}));document.querySelectorAll('[data-action="new"]').forEach(b=>b.onclick=()=>openEntry());document.querySelector('[data-action="demo"]')?.addEventListener('click',()=>{realState=state;state=demoState();demoMode=true;dataEpoch++;render();});document.querySelector('[data-action="exit-demo"]')?.addEventListener('click',()=>{state=realState||emptyState();demoMode=false;dataEpoch++;render();});document.querySelectorAll('[data-period]').forEach(b=>b.onclick=()=>{periodMode=b.dataset.period;render();});document.querySelector('#overview-job')?.addEventListener('change',e=>{jobFilter=e.target.value;render();});document.querySelectorAll('[data-shift]').forEach(b=>b.onclick=()=>{const direction=Number(b.dataset.shift),range=periodRange();periodDate=direction>0?addDays(range.end,1):addDays(range.start,-1);render();});}
 
 function extraHtml(extra={}){const e={id:uid(),kind:'emptying',minutes:0,paidOvertime:false,...extra};return `<div class="extra-card" data-extra="${escape(e.id)}"><div class="extra-heading"><span class="badge">${e.kind==='task'?'Andet arbejde':'Ekstra tømning'}</span><input type="hidden" name="extra-kind" value="${e.kind}"><button class="icon-button remove-extra" type="button" aria-label="Fjern ekstraopgave">${icon('close',16)}</button></div><div class="form-grid">${field('extra-task',e.kind==='task'?'Arbejdsopgave':'Beskrivelse',e.task,'text','required maxlength="250"')}${field('extra-minutes','Tidsforbrug (min.)',e.minutes,'number','min="1" max="1440" required step="1"')}${field('extra-vehicle','Vogn nr.',e.vehicle,'text','list="vehicle-options" maxlength="60"')}${e.kind==='emptying'?field('extra-forVehicle','Hentes for vogn nr.',e.forVehicle,'text','list="vehicle-options" maxlength="60"'):''}${field('extra-from','Kørsel fra',e.from,'text','maxlength="250"')}${field('extra-to','Kørsel til',e.to,'text','maxlength="250"')}${e.kind==='emptying'?`${field('extra-address','Adresse(r)',e.address,'text','maxlength="500"')}${select('extra-waste','Affaldstype',[['','Vælg affaldstype'],...wastes.map(w=>[w,w])],e.waste)}${field('extra-container','Containerstørrelse',e.container,'text','placeholder="Fx 240 liter" maxlength="60"')}`:''}<label class="check-field full"><input type="checkbox" name="extra-paidOvertime" ${e.paidOvertime?'checked':''}><span>Med overarbejdsbetaling</span></label></div></div>`;}
-function readEntry(form,id){
+function readEntry(form,id,resolveProfile=job=>job){
   const data=new FormData(form);
   const type=data.get('type'),work=type==='work';
   const jobId=data.get('jobId');
-  const atl=work&&state.jobs.find(job=>job.id===jobId)?.overtimeRule==='atlFixed';
+  const atl=work&&resolveProfile(state.jobs.find(job=>job.id===jobId),data.get('normalDate')||data.get('date'))?.overtimeRule==='atlFixed';
   const existing=id?state.entries.find(entry=>entry.id===id):null;
   const selectedBasis=data.get('overtimeBasis');
   const actualStart=work&&(selectedBasis?selectedBasis==='actualStart':!existing||existing.type!=='work'||existing.overtimeBasis==='actualStart');
   const fixedSchedule=atl&&selectedBasis==='fixedSchedule';
   const legacyNormal=atl&&!actualStart&&existing&&('normalStart'in existing||'normalEnd'in existing);
+  const overtimeMode=data.get('overtimeMode')==='manual'?'manual':'auto';
+  const restMode=data.get('restMode') || (data.get('restDay')==='on'?'rest':'auto');
   const tier2=data.get('overtimeTier2Minutes');
-  const sameSourceShift=work&&existing?.type==='work'&&['date','jobId','start','end'].every(key=>data.get(key)===existing[key])&&Number(data.get('breakMinutes')||0)===existing.breakMinutes;
+  const normalDate=String(data.get('normalDate')??existing?.normalDate??'');
+  const calendarDate=(fixedSchedule||legacyNormal)&&normalDate?normalDate:data.get('date');
+  const restDay=work
+    ? restMode==='rest'||(restMode!=='normal'&&isPlannedRestDay(state,jobId,calendarDate))
+    : type==='off'&&(existing?.restDay===true||isPlannedRestDay(state,jobId,data.get('date')));
+  const pauseDurations=data.getAll('pauseDuration');
+  const pauses=work?data.getAll('pauseTime').map((start,i)=>({start,minutes:Number(pauseDurations[i])})):[];
+  const paidBreak=data.get('paidBreak')==='on';
+  const dstMinutes=Number(data.get('dstMinutes')||0);
+  const sameSourceShift=work&&existing?.type==='work'&&['date','jobId','start','end'].every(key=>data.get(key)===existing[key])&&Number(data.get('breakMinutes')||0)===existing.breakMinutes
+    && paidBreak===!!existing.paidBreak && dstMinutes===(existing.dstMinutes||0)
+    && String(data.get('breakStart')||'')===String(existing.breakStart||'')
+    && JSON.stringify(pauses)===JSON.stringify((existing.breaks||[]).map(({start,minutes})=>({start,minutes})));
   const sourceTime=data.get('recordedWorkTime');
   const recordedWorkMinutes=sameSourceShift&&existing.workTimeSource==='timemap'
     ? sourceTime===null?existing.recordedWorkMinutes:sourceTime===''?null:/^([01]\d|2[0-3]):[0-5]\d$/.test(sourceTime)?Number(sourceTime.slice(0,2))*60+Number(sourceTime.slice(3)):NaN
@@ -150,17 +174,19 @@ function readEntry(form,id){
     };
   }):[];
   return {
-    id:id||uid(),date:data.get('date'),jobId,type,restDay:(work||type==='off')&&(data.get('restDay')==='on'||isPlannedRestDay(state,jobId,data.get('date'))||(type==='off'&&existing?.restDay===true)),
+    id:id||uid(),date:data.get('date'),jobId,type,restDay,
+    ...(work?{restMode,overtimeMode,paidBreak,callout:data.get('callout')==='on',dstMinutes}:{}),
+    ...(pauses.length?{breaks:pauses}:{}),
     scheme:form.elements.scheme?.value||data.get('scheme')||state.jobs.find(job=>job.id===jobId)?.scheme||'4',
     start:work?data.get('start'):'',end:work?data.get('end'):'',breakMinutes:work?Number(data.get('breakMinutes')||0):0,
     ...(recordedWorkMinutes!==null?{recordedWorkMinutes,workTimeSource:'timemap'}:{}),
-    ...(work&&tier2!==null&&tier2!==''?{overtimeTier2Minutes:Number(tier2)}:{}),
+    ...(work&&overtimeMode==='manual'?{overtimeTier2Minutes:tier2===null||tier2===''?NaN:Number(tier2)}:{}),
     ...(actualStart?{overtimeBasis:'actualStart'}:{}),
     ...(fixedSchedule?{overtimeBasis:'fixedSchedule'}:{}),
-    ...(atl?{breakStart:String(data.get('breakStart')||'')}:{}),
+    ...(work&&!pauses.length?{breakStart:String(data.get('breakStart')||'')}:{}),
     ...(fixedSchedule||legacyNormal?{
       normalStart:String(data.get('normalStart')??existing?.normalStart??''),normalEnd:String(data.get('normalEnd')??existing?.normalEnd??''),
-      normalDate:String(data.get('normalDate')??existing?.normalDate??'')
+      normalDate
     }:{}),
     vehicle:data.get('vehicle')||'',route:data.get('route')||'',crew:data.get('crew')||'Alene',
     planId:String(data.get('planId')||''),timerId:String(data.get('timerId')||''),
@@ -187,7 +213,7 @@ function openEntry(id = null, preset = {}) {
   }
   const existing = id ? state.entries.find(entry => entry.id === id) : null;
   if (id && !existing) return;
-  const job = state.jobs.find(item => item.id === (preset.jobId || existing?.jobId || state.settings.defaultJobId)) || state.jobs[0];
+  const job = effectiveJob(state.jobs.find(item => item.id === (preset.jobId || existing?.jobId || state.settings.defaultJobId)) || state.jobs[0],existing?.normalDate||existing?.date||preset.date||todayISO());
   const preferences = state.settings.preferences;
   const date = existing?.date || preset.date || todayISO();
   const defaultRoute = !existing && !preset.route && matchingRoutes(date).find(route => route.id === preferences?.defaultRouteId);
@@ -202,7 +228,8 @@ function openEntry(id = null, preset = {}) {
     planId: '', timerId: '', empties: defaultRoute?.empties ?? 0,
     waste: defaultRoute?.waste || [], extras: [], notes: '', photos: [], ...preset, ...existing
   };
-  const manualRestDay = existing?.restDay === true || (preset.restDay === true && !isPlannedRestDay(state,entry.jobId,entry.date));
+  entry.restMode ||= existing?.restDay===true || (preset.restDay===true && !isPlannedRestDay(state,entry.jobId,entry.date)) ? 'rest' : 'auto';
+  entry.overtimeMode ||= Object.hasOwn(entry,'overtimeTier2Minutes') ? 'manual' : 'auto';
   entry.overtimeBasis ||= existing?.type==='work'
     ? (existing.normalStart&&existing.normalEnd&&existing.normalStart!==existing.normalEnd?'fixedSchedule':'actualStart')
     : (entry.normalStart&&entry.normalEnd&&entry.normalStart!==entry.normalEnd?'fixedSchedule':'actualStart');
@@ -216,6 +243,7 @@ function openEntry(id = null, preset = {}) {
       ${select('jobId', 'Job', state.jobs.map(item => [item.id, item.name]), entry.jobId, 'required')}
       ${field('date', 'Dato', entry.date, 'date', 'required')}
       ${!existing && !entry.timerId ? field('until', 'Til og med (valgfrit)', '', 'date') : ''}
+      ${!existing && !entry.timerId ? batchControls(select) : ''}
       <div class="full" data-replace-off hidden>
         <label class="check-field"><input name="replaceOff" type="checkbox" disabled><span>Erstat den registrerede fridag med arbejdsdagen</span></label>
         <p class="muted field-hint" data-replace-off-hint></p>
@@ -223,15 +251,15 @@ function openEntry(id = null, preset = {}) {
       <div class="work-fields full"><div class="form-grid">
         ${select('scheme', 'Arbejdsuge', Object.entries(schemes), entry.scheme)}
         <div class="field field-hint">Dagens norm<p id="norm-hint" class="muted"></p></div>
-        <label class="check-field full"><input name="restDay" type="checkbox" ${manualRestDay ? 'checked' : ''}><span>Markér selv som arbejde på ugentlig fridag</span></label>
-        <p class="muted field-hint full">Ved flere datoer gælder din manuelle markering alle dage. Kalenderens fridage tilføjes automatisk på de relevante datoer.</p>
+        ${select('restMode','Ugentlig fridag',[['auto','Automatisk fra arbejdsdato'],['rest','Ja · arbejde på fridag'],['normal','Nej · normal arbejdsdag']],entry.restMode)}
+        <label class="check-field"><input type="checkbox" name="callout" ${entry.callout?'checked':''}><span>Særskilt tilkald</span></label>
         <p class="muted field-hint full" id="calendar-rest-day-hint"></p>
         ${field('start', 'Starttid', entry.start, 'time', 'required')}
         ${field('end', 'Sluttid', entry.end, 'time', 'required')}
         ${entry.workTimeSource==='timemap'?`<div class="full form-grid">${field('recordedWorkTime','Arbejdstid i Timemap',`${String(Math.floor(entry.recordedWorkMinutes/60)).padStart(2,'0')}:${String(entry.recordedWorkMinutes%60).padStart(2,'0')}`,'time')}<p class="muted field-hint">Timemaps nettotid bruges i beregningen. Ryd feltet for at bruge start/slut. Ændrer du dato, start, slut eller pause, beregnes tiden igen fra dine nye oplysninger.</p></div>`:''}
-        ${field('breakMinutes', 'Ubetalt pause (min.)', entry.breakMinutes, 'number', 'min="0" max="1440" step="1" required')}
+        ${breakControls(entry,field,select)}
         ${field('empties', 'Antal tømninger', entry.empties, 'number', 'min="0" max="100000" step="1" required')}
-        <fieldset class="full entry-waste-group" data-atl-times><legend>Pause og beregningsgrundlag</legend>
+        <fieldset class="full entry-waste-group" data-atl-times><legend>Grundlag for overarbejde</legend>
           ${select('overtimeBasis', 'Beregn overarbejde ud fra', [['fixedSchedule','Aftalt mødetid og sluttid'],['actualStart','Faktisk start og dagsnorm']], entry.overtimeBasis)}
           <div data-fixed-schedule>
             <div class="form-grid">
@@ -242,10 +270,9 @@ function openEntry(id = null, preset = {}) {
             <p class="muted small">Aftalte tider bruges til tillæg før mødetid og efter normal sluttid.</p>
           </div>
           <p class="muted small" data-actual-start-hint>Faktisk start og dagsnorm giver et overslag. Indtast aftalte tider for at kontrollere tillæg ved tidligt fremmøde.</p>
-          ${field('breakStart', 'Start på ubetalt pause (valgfrit)', entry.breakStart, 'time')}
-          <p class="muted small">Udfyld tidspunktet ved én sammenhængende pause. Ved flere pauser kan du gennemgå satsfordelingen i beregningen.</p>
         </fieldset>
-        <label class="field full">Overarbejde på sats 2 (min.)
+        ${select('overtimeMode','Fordeling af overarbejde',[['auto','Automatisk beregning'],['manual','Manuel fordeling']],entry.overtimeMode)}
+        <label class="field" data-manual-tier>Overarbejde på sats 2 (min.)
           <input name="overtimeTier2Minutes" type="number" min="0" max="1439" step="1" value="${escape(entry.overtimeTier2Minutes)}" aria-describedby="overtime-tier-hint">
           <small id="overtime-tier-hint" class="muted"></small>
         </label>
@@ -271,49 +298,20 @@ function openEntry(id = null, preset = {}) {
       <label class="field full">Noter<textarea name="notes" rows="3" maxlength="4000" placeholder="Noget, du vil huske fra dagen?">${escape(entry.notes)}</textarea></label>
       <div class="full" data-entry-photos></div>
       <div class="full" id="entry-preview" aria-live="polite"></div>
-      <p class="muted small full">Ved flere datoer oprettes én registrering pr. hverdag. Enkeltdage kan også ligge i weekenden. Sluttid før starttid betyder nattevagt.</p>
+      <p class="muted small full">Sluttid før starttid betyder nattevagt. Ved konflikter gemmes ingen datoer, før du har rettet valget.</p>
     </div>
     <datalist id="vehicle-options">${options(state.vehicles.map(value => [value, value]), '')}</datalist>
     <datalist id="route-options">${options([...new Set([...state.routes, ...(state.routeTemplates || []).map(route => route.name)])].map(value => [value, value]), '')}</datalist>
     <datalist id="driver-options">${options((state.directory?.people || []).map(person => [person.name, person.name]), '')}</datalist>`;
 
-  function offEntriesForWork(candidate, until = candidate.date) {
-    if (candidate.type !== 'work') return [];
-    return state.entries.filter(item => {
-      if (item.id === existing?.id || item.type !== 'off' || item.jobId !== candidate.jobId || item.date < candidate.date || item.date > until) return false;
-      const weekday = new Date(`${item.date}T12:00:00Z`).getUTCDay();
-      return until === candidate.date || (weekday !== 0 && weekday !== 6);
-    });
-  }
   let photos;
   modal(existing ? 'Rediger registrering' : 'Ny registrering', html, async fields => {
     const form = editor.querySelector('form');
-    const candidate = readEntry(form, existing?.id);
-    const until = fields.get('until') || candidate.date;
-    if (until < candidate.date) return formError('Slutdato skal være på eller efter startdato.');
-    if ((new Date(until) - new Date(candidate.date)) / 86400000 > 366) return formError('Vælg højst ét år ad gangen.');
-    const offEntries = offEntriesForWork(candidate, until);
-    if (offEntries.length && !fields.has('replaceOff')) return formError('Der er allerede registreret en fridag. Markér, at den skal erstattes med arbejdsdagen.');
-    const replacedIds = new Set(offEntries.map(item => item.id));
-    const explicitRestDay = candidate.type === 'work' && fields.get('restDay') === 'on';
-    const additions = [];
-    const entries = state.entries.filter(item => item.id !== existing?.id && !replacedIds.has(item.id));
-    const updated = {...state, entries};
-    for (let day = candidate.date; day <= until; day = addDays(day, 1)) {
-      const weekday = new Date(`${day}T12:00:00Z`).getUTCDay();
-      if (until !== candidate.date && (weekday === 0 || weekday === 6)) continue;
-      const restDay = (candidate.type === 'work' || candidate.type === 'off') && (explicitRestDay || isPlannedRestDay(state,candidate.jobId,day) || (candidate.type === 'work' && offEntries.some(item=>item.date===day)) || (candidate.type === 'off' && existing?.restDay === true));
-      const next = {...candidate, id: existing?.id || uid(), date: day, restDay, extras: candidate.extras.map(extra => ({...extra, id:uid()}))};
-      if (candidate.normalDate && day !== candidate.date) {
-        const offset = Math.round((new Date(candidate.normalDate) - new Date(candidate.date)) / 86400000);
-        next.normalDate = addDays(day, offset);
-      }
-      const errors = validateEntry(next, updated);
-      if (errors.length) return formError(errors.join(' '));
-      additions.push(next);
-      entries.push(next);
-    }
-    if (!additions.length) return formError('Datointervallet indeholder ingen hverdage.');
+    const candidate = readEntry(form,existing?.id,effectiveJob);
+    const batch = batchFromForm(form,state,candidate,existing?.id);
+    if (batch.errors.length) return formError(batch.errors[0]);
+    const {entries,additions}=batch;
+    const updated={...state,entries};
     const routeTemplates = state.routeTemplates || [];
     let savedRoute;
     if (candidate.type === 'work' && fields.has('saveRouteTemplate')) {
@@ -343,7 +341,13 @@ function openEntry(id = null, preset = {}) {
 
   const form = editor.querySelector('form');
   const fields = form.elements;
-  photos = bindEntryPhotos(form, entry.photos, {readRemote: meta => cloudAccount.readPhoto(meta), onError: toast});
+  const photoStore = dataStore;
+  photos = bindEntryPhotos(form, entry.photos, {
+    workspace:demoMode?'demo':photoStore.key,
+    original:demoMode?null:()=>photoStore.snapshot('migration'),
+    readRemote:meta=>!demoMode&&photoStore===dataStore?cloudAccount.readPhoto(meta):null,
+    onError:toast
+  });
   modalCleanup = () => photos.dispose();
   function updateVehicleContext() {
     const vehicle = state.directory?.vehicles.find(item => item.number === fields.vehicle.value);
@@ -351,7 +355,8 @@ function openEntry(id = null, preset = {}) {
   }
   function preview(event) {
     if (event?.target?.closest?.('[data-entry-photos]')) return;
-    if (fields.recordedWorkTime && ['date','jobId','start','end','breakMinutes','type'].includes(event?.target?.name)) fields.recordedWorkTime.value='';
+    if (fields.recordedWorkTime && ['date','jobId','start','end','breakMinutes','breakStart','paidBreak','pauseDuration','pauseTime','dstMinutes','type'].includes(event?.target?.name)) fields.recordedWorkTime.value='';
+    if (['type','date','until','repeatMode','repeatWeekday','repeatDate','normalDate','overtimeBasis','jobId'].includes(event?.target?.name)) fields.replaceOff.checked=false;
     const work = fields.type.value === 'work';
     const section = form.querySelector('.work-fields');
     if (section.hidden === work) {
@@ -361,7 +366,7 @@ function openEntry(id = null, preset = {}) {
     const routeSettings = form.querySelector('[data-save-route-settings]');
     routeSettings.hidden = !work || !fields.saveRouteTemplate.checked;
     for (const control of routeSettings.querySelectorAll('input,select')) control.disabled = routeSettings.hidden;
-    const atl = work && state.jobs.find(job => job.id === fields.jobId.value)?.overtimeRule === 'atlFixed';
+    const atl = work && effectiveJob(state.jobs.find(job => job.id === fields.jobId.value),fields.normalDate.value||fields.date.value)?.overtimeRule === 'atlFixed';
     const atlTimes = form.querySelector('[data-atl-times]');
     atlTimes.hidden = !atl;
     for (const control of atlTimes.querySelectorAll('input,select')) control.disabled = !atl;
@@ -370,41 +375,17 @@ function openEntry(id = null, preset = {}) {
     normalFields.hidden = !fixedSchedule;
     for (const input of normalFields.querySelectorAll('input')) { input.disabled = !fixedSchedule; input.required = fixedSchedule; }
     form.querySelector('[data-actual-start-hint]').hidden = fixedSchedule;
-    form.querySelector('#overtime-tier-hint').textContent = atl
-      ? 'Lad feltet stå tomt til automatisk beregning. Indtast minutter, også 0, hvis du vil vælge sats 2 manuelt.'
-      : 'Angiv minutterne på sats 2 for hver dato. Resten af overarbejdet beregnes på sats 1.';
-    const scheme = fields.scheme.value;
-    const candidate = readEntry(form, existing?.id);
-    const offEntries = offEntriesForWork(candidate, fields.until?.value || candidate.date);
-    const replaceGroup = form.querySelector('[data-replace-off]');
-    replaceGroup.hidden = !offEntries.length;
-    fields.replaceOff.disabled = !offEntries.length;
-    if (!offEntries.length) fields.replaceOff.checked = false;
-    form.querySelector('[data-replace-off-hint]').textContent = offEntries.length ? `${offEntries.length===1?'Fridagen':'Fridagene'} ${offEntries.map(item=>dateLabel(item.date)).join(', ')} erstattes med oplysningerne i formularen. Arbejdet tæller som overarbejde på en fridag.` : '';
-    const replacedIds = fields.replaceOff.checked ? new Set(offEntries.map(item=>item.id)) : new Set();
-    if (offEntries.some(item=>item.date===candidate.date) && fields.replaceOff.checked) candidate.restDay = true;
-    form.querySelector('#calendar-rest-day-hint').textContent = isPlannedRestDay(state,candidate.jobId,candidate.date) ? 'Denne dato er ugentlig fridag i kalenderen. Arbejde på datoen beregnes som fuldt overarbejde.' : '';
-    form.querySelector('#norm-hint').textContent = candidate.restDay ? 'Ugentlig fridag · fuldt overarbejde' : `${hours(dailyNorm(scheme, candidate.date, state.jobs.find(job => job.id === candidate.jobId)))} t. · ${scheme} dage pr. uge`;
-    const others = state.entries.filter(item => item.id !== existing?.id && !replacedIds.has(item.id));
-    const display = form.querySelector('#entry-preview');
-    const errors = validateEntry(candidate, {...state, entries: others});
-    if (errors.length) { display.innerHTML = `<div class="preview-info">${escape(errors[0])}</div>`; return; }
-    const monday = weekStart(candidate.normalDate || candidate.date);
-    const sunday = addDays(monday, 6);
-    const weekEntries = others.filter(item => {
-      const normalDate = item.normalDate || item.date;
-      return item.jobId === candidate.jobId && normalDate >= monday && normalDate <= sunday;
-    });
-    const result = calculateAll({...state, entries:[...weekEntries,candidate]}).find(item => item.entry.id === candidate.id);
-    if (!result) return;
-    const warnings = result.overtimeWarnings || [];
-    const breakdown = result.overtimeHours || warnings.length || candidate.overtimeTier2Minutes ? `<div class="overtime-breakdown">
-      <p class="small">Sats 1 <b>${hours(result.overtimeTier1Hours)} t.</b> · Sats 2 <b>${hours(result.overtimeTier2Hours)} t.</b></p>
-      ${result.overtimeTier2Clamped ? '<p class="preview-info">Sats 2 bruges højst for de beregnede overarbejdstimer på registreringen.</p>' : ''}
-      ${warnings.map(message=>'<p class="preview-info">'+escape(message)+'</p>').join('')}
-    </div>` : '';
-    display.innerHTML = `<div class="entry-preview"><span>Arbejdet<b>${hours(result.actualHours)} t.</b></span><span>Betalte timer<b>${hours(result.paidHours)} t.</b></span><span>Overarbejde<b class="text-amber">${hours(result.overtimeHours)} t.</b></span><span>Est. brutto<b>${result.rateMissing ? 'Udfyld lønsats' : money(result.grossPay)}</b></span></div>${breakdown}`;
+    const manual=work && fields.overtimeMode.value==='manual';
+    form.querySelector('[data-manual-tier]').hidden=!manual;
+    fields.overtimeTier2Minutes.disabled=!manual;
+    fields.overtimeTier2Minutes.required=manual;
+    form.querySelector('#overtime-tier-hint').textContent='Angiv hele minutter pr. vagt. 0 fordeler alt overarbejde på sats 1.';
+    updateBatchControls(form);
+    updatePauses(form,work,event);
+    const candidate=readEntry(form,existing?.id,effectiveJob);
+    showBatch(form,state,batchFromForm(form,state,candidate,existing?.id),escape);
   }
+  bindPauses(form,field,preview);
   fields.vehicle.addEventListener('change', () => {
     updateVehicleContext();
     const vehicle = state.directory?.vehicles.find(item => item.number === fields.vehicle.value);
@@ -424,8 +405,11 @@ function openEntry(id = null, preset = {}) {
   });
   let previousDate = fields.date.value;
   fields.date.addEventListener('change', () => {
-    if (!fields.normalDate.value || fields.normalDate.value===previousDate) fields.normalDate.value=fields.date.value;
-    previousDate=fields.date.value;
+    if (fields.date.value && previousDate) {
+      const offset=fields.normalDate.value?Math.round((Date.parse(fields.normalDate.value)-Date.parse(previousDate))/86400000):0;
+      fields.normalDate.value=addDays(fields.date.value,Math.abs(offset)<=1?offset:0);
+    }
+    if (fields.date.value) previousDate=fields.date.value;
     fields.replaceOff.checked=false;
     if (fields.routeTemplate) fields.routeTemplate.innerHTML = options(routeOptions(fields.date.value), '');
     if (!fields.saveRouteTemplate.checked) fields.routeWeekday.value = new Date(`${fields.date.value}T12:00:00Z`).getUTCDay() || 7;
@@ -480,7 +464,16 @@ function applyStoredData(raw){
   if(demoMode)realState=result.state;else state=result.state;
   storageProblem='';timer.reconcile(result.state.entries);render();toast('Registreringer er opdateret fra en anden fane.');
 }
-window.addEventListener('storage',event=>{if(event.key===workspaceKey||event.key===null){try{applyStoredData(event.key===null?localStorage.getItem(workspaceKey):event.newValue);}catch{dataEpoch++;storageProblem='Browseren kunne ikke læse de ændrede data. Gem en backup af din visning, og genindlæs appen.';render();toast(storageProblem);}}});
+window.addEventListener('storage',event=>{
+  if(event.key!==workspaceKey&&event.key!==null)return;
+  try{
+    if(storageProblem&&!dataStore.needsRecovery){
+      dataEpoch++;toast('En anden fane har gemt. Hent en sikkerhedskopi af dine ændringer før genindlæsning.');return;
+    }
+    // Events can arrive out of order. Always read the current value.
+    if(!dataStore.isCurrent())applyStoredData(localStorage.getItem(workspaceKey));
+  }catch{dataEpoch++;storageProblem='Browseren kunne ikke læse de ændrede data. Gem en backup af din visning, og genindlæs appen.';render();toast(storageProblem);}
+});
 editor.addEventListener('cancel',event=>{event.preventDefault();closeModal();});
 editor.addEventListener('click',event=>{if(event.target===editor){const r=editor.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)closeModal();}});
 const privateSeed=document.querySelector('#private-directory-seed');
@@ -498,31 +491,61 @@ function switchWorkspace(accountKey){
   timer.reconcile(state.entries);
 }
 function canApplyCloud(){return !editor.open&&!demoMode&&!timer.snapshot()&&!storageProblem;}
-function applyCloudState(next){
+function applyCloudState(next, options){
   if(!canApplyCloud())return false;
-  const stored=dataStore.save(next);
+  const stored=dataStore.save(next,options);
   if(!stored.ok)return false;
   dataEpoch++;state=next;
   if(!location.hash)view=state.settings.preferences?.startupView||'overblik';
   timer.reconcile(state.entries);render();
   return true;
 }
-function copyLocalToAccount(){
+function snapshotPanel(){
+  if(demoMode)return '';
+  const labels={migration:'Før 3.5.3',restore:'Før seneste erstatning',conflict:'Konto før konfliktvalg'};
+  const buttons=Object.entries(labels).filter(([kind])=>dataStore.snapshot(kind)!==null)
+    .map(([kind,label])=>`<button type="button" class="button secondary" data-snapshot="${kind}">Hent · ${label}</button>`).join('');
+  if(!buttons)return '';
+  return `<section class="card settings-section"><h2>Lokale gendannelseskopier</h2><p class="settings-copy muted">Hent en kopi, og brug Importér kopi efter kontrol. Billedfiler ligger separat på enheden og følger ikke med i JSON.</p><div class="backup-actions">${buttons}</div></section>`;
+}
+app.addEventListener('click',event=>{
+  const kind=event.target.closest?.('[data-snapshot]')?.dataset.snapshot;
+  if(!kind||demoMode)return;
+  const raw=dataStore.snapshot(kind);
+  if(raw===null)return toast('Kopien kunne ikke læses.');
+  const url=URL.createObjectURL(new Blob([raw],{type:'application/json'}));
+  const anchor=document.createElement('a');
+  anchor.href=url;anchor.download='arbejde-'+kind+'-'+todayISO()+'.json';
+  document.body.append(anchor);anchor.click();anchor.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
+function restoreWorkspace(next){
+  if(timer.snapshot()||demoMode)return formError('Afslut arbejdsdagen og demovisningen først.');
+  const result=dataStore.save(next,{restoreBackup:true});
+  if(!result.ok)return formError(result.error);
+  state=result.state;dataEpoch++;storageProblem='';jobFilter='';
+  timer.reconcile(state.entries);cloudAccount?.schedule();render();return true;
+}
+async function copyLocalToAccount(){
   if(!cloudAccount.user||demoMode)return false;
   if(timer.snapshot()){toast('Afslut arbejdsdagen, før du kopierer data.');return false;}
   const local=createDataStore(storage,KEY);
   const next=local.load();
   if(local.error||storage.getItem(KEY)===null){toast('Der er ingen læsbare lokale data at kopiere.');return false;}
-  const previous=state;state=next;
-  if(!save()){state=previous;render();return false;}
+  const destination=dataStore, epoch=dataEpoch;
+  await copyWorkspacePhotos(next,KEY,destination.key,()=>local.snapshot('migration'));
+  if(destination!==dataStore||dataEpoch!==epoch||!local.isCurrent()||!editor.open||!cloudAccount.user||demoMode||timer.snapshot())return formError('Data er ændret. Kontrollér arbejdsrummet og prøv igen.');
+  if(!restoreWorkspace(next))return false;
   toast('De lokale data er kopieret til kontoens arbejdsrum.');
   return true;
 }
 cloudAccount=createCloudAccount({
-  switchWorkspace,readState:()=>{if(storageProblem)throw Error('Arbejde: Gem eller gendan dine lokale data, før synkroniseringen kan fortsætte.');return demoMode?realState:state;},
+  switchWorkspace,getStore:()=>dataStore,readState:()=>{if(storageProblem||!dataStore.isCurrent())throw Error('Arbejde: Gem eller gendan dine lokale data, før synkroniseringen kan fortsætte.');return demoMode?realState:state;},
   applyState:applyCloudState,canApply:canApplyCloud,hasLocal:()=>storage.getItem(workspaceKey)!==null,
   copyLocal:copyLocalToAccount,onSession:({recovery})=>recovery?navigate('indstillinger'):render(),confirm:showConfirm,escape,storage
 });
 render();
 cloudAccount.start(app);
-if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(registration=>registration.update()).catch(()=>{});
+registerUpdates(()=>({
+  timer:timer.snapshot(),editor:editor.open,unsaved:storageProblem||!dataStore.isCurrent(),busy:demoMode||cloudAccount.busy||schedulePending()||Boolean(document.querySelector('#slip-pdf:disabled'))
+})).catch(()=>{});

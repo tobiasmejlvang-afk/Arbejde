@@ -15,6 +15,12 @@ alter table public.arbejde_workspaces enable row level security;
 revoke all on table public.arbejde_workspaces from public, anon, authenticated;
 grant select, insert, update on table public.arbejde_workspaces to authenticated;
 
+-- A broader permissive policy must not expose another account's workspace.
+drop policy if exists arbejde_workspace_owner_guard on public.arbejde_workspaces;
+create policy arbejde_workspace_owner_guard on public.arbejde_workspaces as restrictive
+  for all to public using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+
 drop policy if exists arbejde_workspace_read on public.arbejde_workspaces;
 create policy arbejde_workspace_read on public.arbejde_workspaces
   for select to authenticated using ((select auth.uid()) = user_id);

@@ -1,3 +1,5 @@
+import {classifyDay} from './calendar.js';
+import {checkFields,retainHistory,effectiveJob} from './payroll.js';
 import { defaultJob, defaultPreferences, uid, todayISO, addDays, payPeriod, money, hours, summarize, validateState, WASTE_TYPES } from './domain.js';
 import { entryForPlan, plannedRestDay } from './daily-tools.js';
 
@@ -131,6 +133,7 @@ function planSource(ctx, plan) {
 }
 
 function calendarPlanChip(ctx, plan, date) {
+  if(plan.originalCollectionDate&&plan.kind==='unassigned')return '<button class="calendar-chip calendar-plan calendar-informational" data-panel-action="edit-plan" data-id="'+attr(ctx,plan.id)+'" title="Tømning flyttet fra '+attr(ctx,plan.originalCollectionDate)+' · afventer køreplan"><span class="calendar-chip-compact">Flyt</span><span class="calendar-chip-detail">Flyttet tømning · ingen vagtplan</span></button>';
   const imported = Boolean(plan.source);
   const registered = plan.source?.type === 'calendar' && Boolean(entryForPlan(ctx.state, plan, date));
   const kind = plan.kind || 'work';
@@ -197,25 +200,28 @@ export function renderCalendar(ctx) {
     <div class="calendar-legend"><span><i class="legend-dot"></i>Registreret arbejde</span><span><i class="legend-dot plan-dot"></i>Arbejdsplan</span><span><i class="legend-dot absence-dot"></i>Fravær & fri</span><span><i class="legend-dot payday-dot"></i>Løndag</span></div>
     <div class="calendar-scroll"><div class="calendar-weekdays">${weekdays.map(day => `<span>${day.slice(0, 3)}</span>`).join('')}</div><div class="calendar-grid">${Array.from({ length: 42 }, (_, index) => {
       const date = addDays(first, index);
+      const day=classifyDay(date,ctx.job||ctx.state.jobs[0]);
       const entries = byDate.get(date) || [];
       const plans = plansOn(ctx, date).filter(plan => plan.restDay || plan.source?.type === 'calendar' || !entries.some(entry => entryMatchesPlan(entry, plan, date)));
       const dailyPaydays = paydays.get(date) || [];
       const outside = date.slice(0, 7) !== monthISO.slice(0, 7);
       return `<div class="calendar-cell${outside ? ' outside' : ''}${date === todayISO() ? ' today' : ''}"><button class="calendar-day-number" data-panel-action="calendar-add" data-date="${date}" aria-label="${ui.calendarMode === 'weeklyOff' ? 'Markér ugentlig fridag' : 'Registrer'} ${attr(ctx, dateText(date))}">${safeDate(date).getDate()}</button>
+        ${index%7===0?`<span class="pay-week">Uge ${day.week}</span>`:''}
+        ${day.official||day.mark||day.local?`<span class="pay-holiday">${attr(ctx,day.label)}</span>`:''}
         ${dailyPaydays.map(job => `<span class="calendar-chip calendar-payday" title="${attr(ctx, `Løndag · ${job.name}`)}"><span class="calendar-chip-detail">Lønudbetaling</span><span class="calendar-chip-compact">Løn</span></span>`).join('')}
         ${entries.map(entry => calendarEntryChip(ctx, entry, calcMap.get(entry.id))).join('')}
         ${plans.map(plan => calendarPlanChip(ctx, plan, date)).join('')}
       </div>`;
     }).join('')}</div></div><div class="calendar-help"><p>Vælg handlingen ovenfor, og tryk på datoen. Åbn en vagt for at se detaljerne.</p><span class="muted">Løndage følger dine kontrakter.</span></div></section>
-    <section class="card"><div class="panel-head"><div class="panel-title-group">${brandIcon('time')}<div><span class="surface-label">EN FAST RYTME</span><h2>Dine arbejdsplaner</h2></div></div><button class="button secondary" data-panel-action="new-plan">+ Opret plan</button></div>${ctx.state.plans.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Plan</th><th>Periode</th><th>Arbejdsdage</th><th>Tid</th><th>Kilde</th><th><span class="sr-only">Handlinger</span></th></tr></thead><tbody>${ctx.state.plans.map(plan => `<tr><td><strong>${attr(ctx, plan.title || 'Arbejdsplan')}</strong><small class="muted">${attr(ctx, jobName(ctx, plan.jobId))}</small>${plan.driver || plan.people?.length ? `<small class="muted">${attr(ctx, plan.driver || plan.people.join(', '))}</small>` : ''}</td><td>${plan.date ? dateText(plan.date) : `${dateText(plan.from)} – ${dateText(plan.to)}`}</td><td>${(plan.weekdays || [safeDate(plan.date).getDay() || 7]).map(day => weekdays[Number(day) - 1]?.slice(0, 3)).join(', ')}</td><td>${plan.start && plan.end ? `${attr(ctx, plan.start)}–${attr(ctx, plan.end)}` : 'Tid ikke angivet'}</td><td class="plan-source-note">${planSource(ctx, plan)}</td><td class="row-actions"><button class="button subtle" data-panel-action="edit-plan" data-id="${attr(ctx, plan.id)}">Ret</button><button class="button subtle danger" data-panel-action="delete-plan" data-id="${attr(ctx, plan.id)}">Slet</button></td></tr>`).join('')}</tbody></table></div>` : `<div class="empty-state">${brandIcon('calendar', 'empty-art', 84)}<h3>Find din faste rytme</h3><p>Vælg ugedage og arbejdstider. Planen giver dig et udgangspunkt, når du registrerer dagen.</p><button class="button primary" data-panel-action="new-plan">Opret din første arbejdsplan</button></div>`}</section>`;
+    <section class="card"><div class="panel-head"><div class="panel-title-group">${brandIcon('time')}<div><span class="surface-label">EN FAST RYTME</span><h2>Dine arbejdsplaner</h2></div></div><button class="button secondary" data-panel-action="new-plan">+ Opret plan</button></div>${ctx.state.plans.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Plan</th><th>Periode</th><th>Arbejdsdage</th><th>Tid</th><th>Kilde</th><th><span class="sr-only">Handlinger</span></th></tr></thead><tbody>${ctx.state.plans.map(plan => `<tr><td><strong>${attr(ctx, plan.title || 'Arbejdsplan')}</strong>${plan.originalCollectionDate?`<small>Normal tømning ${attr(ctx,plan.originalCollectionDate)} · ${plan.kind==='unassigned'?'Afventer køreplan':'Flyttet'}</small>`:''}<small class="muted">${attr(ctx, jobName(ctx, plan.jobId))}</small>${plan.driver || plan.people?.length ? `<small class="muted">${attr(ctx, plan.driver || plan.people.join(', '))}</small>` : ''}</td><td>${plan.date ? dateText(plan.date) : `${dateText(plan.from)} – ${dateText(plan.to)}`}</td><td>${(plan.weekdays || [safeDate(plan.date).getDay() || 7]).map(day => weekdays[Number(day) - 1]?.slice(0, 3)).join(', ')}</td><td>${plan.start && plan.end ? `${attr(ctx, plan.start)}–${attr(ctx, plan.end)}` : 'Tid ikke angivet'}</td><td class="plan-source-note">${planSource(ctx, plan)}</td><td class="row-actions"><button class="button subtle" data-panel-action="edit-plan" data-id="${attr(ctx, plan.id)}">Ret</button><button class="button subtle danger" data-panel-action="delete-plan" data-id="${attr(ctx, plan.id)}">Slet</button></td></tr>`).join('')}</tbody></table></div>` : `<div class="empty-state">${brandIcon('calendar', 'empty-art', 84)}<h3>Find din faste rytme</h3><p>Vælg ugedage og arbejdstider. Planen giver dig et udgangspunkt, når du registrerer dagen.</p><button class="button primary" data-panel-action="new-plan">Opret din første arbejdsplan</button></div>`}</section>`;
 }
 
 export function renderJobs(ctx) {
   const percent = percentText;
   const importControl = ctx.state.jobs.length ? '<button class="button secondary" type="button" data-panel-action="import-payroll-profile">Importér lønprofil</button>' : '';
-  return `${pageHeading('job', 'DIT ANSÆTTELSESFORHOLD', 'Job & kontrakter', 'Dine aftaler er grundlaget. Her hænger arbejdstid, løn og opsparing sammen.', `${importControl}<button class="button primary" data-panel-action="new-job">+ Opret job</button>`)}
+  return `${pageHeading('job', 'DIT ANSÆTTELSESFORHOLD', 'Job & kontrakter', 'Dine aftaler er grundlaget. Her hænger arbejdstid, løn og opsparing sammen.', `<button type="button" class="button secondary" data-pay="tab:rules">Lønregler &amp; Aftaler</button>${importControl}<button class="button primary" data-panel-action="new-job">+ Opret job</button>`)}
     <input id="payroll-profile-file" type="file" accept="application/json,.json" hidden>
-    <div class="jobs-stack">${ctx.state.jobs.map(job => `<section class="card contract-card"><div class="contract-card-header"><div class="contract-identity">${brandIcon('job', 'contract-emblem', 64)}<div><span class="surface-label">${attr(ctx, job.employer || 'DIN ARBEJDSPLADS')}</span><h2>${attr(ctx, job.name)}</h2><p class="muted">${attr(ctx, job.role || job.employment || 'Din arbejdsaftale')}</p></div></div><div class="contract-status">${job.id === ctx.state.settings.defaultJobId ? '<span class="badge accent">Dit standardjob</span>' : '<span class="badge">Jobkontrakt</span>'}</div></div>
+    <div class="jobs-stack">${ctx.state.jobs.map(item=>effectiveJob(item,todayISO())).map(job => `<section class="card contract-card"><div class="contract-card-header"><div class="contract-identity">${brandIcon('job', 'contract-emblem', 64)}<div><span class="surface-label">${attr(ctx, job.employer || 'DIN ARBEJDSPLADS')}</span><h2>${attr(ctx, job.name)}</h2><p class="muted">${attr(ctx, job.role || job.employment || 'Din arbejdsaftale')}</p></div></div><div class="contract-status">${job.id === ctx.state.settings.defaultJobId ? '<span class="badge accent">Dit standardjob</span>' : '<span class="badge">Jobkontrakt</span>'}</div></div>
     <div class="contract-body"><section class="contract-section"><span class="contract-section-title">LØN & SATSER</span><div class="contract-primary-rate"><span class="muted">Normal timeløn</span><strong>${money(job.hourlyRate)}</strong><small>pr. time før skat</small></div>
     <div class="contract-rate-grid"><span class="muted">Overarbejde · sats 1${job.overtimeRateType === 'supplement' ? ' · tillæg' : ' · fuld timeløn'}</span><strong>${money(job.overtimeRate)} <small>/ time</small></strong></div>
     <div class="contract-rate-grid"><span class="muted">Overarbejde · sats 2${job.overtimeRateType === 'supplement' ? ' · tillæg' : ' · fuld timeløn'}</span>${job.overtimeRate2 > 0 ? `<strong>${money(job.overtimeRate2)} <small>/ time</small></strong>` : '<small class="muted">Ikke angivet</small>'}</div>
@@ -390,7 +396,7 @@ function savePayslips(ctx, payslips, message) {
   return true;
 }
 
-function editPayslip(ctx, id) {
+export function editPayslip(ctx, id, review=null) {
   if (!ctx.state.jobs.length) { ctx.toast('Opret et job, før du tilføjer en lønudbetaling.'); return; }
   const job = getJob(ctx, ctx.jobFilter || ctx.state.settings.defaultJobId) || ctx.state.jobs[0];
   const period = ctx.periodMode === 'pay' ? ctx.range : payPeriod(job, ctx.periodDate || todayISO());
@@ -398,7 +404,12 @@ function editPayslip(ctx, id) {
     id: uid(), jobId: job.id, periodStart: period.start, periodEnd: period.end, payday: period.payday, grossPay: '', netPay: '', notes: ''
   };
   if (!slip) return;
+  if(review)Object.assign(slip,review.fields,{payday:'',periodStart:'',periodEnd:''});
+  const moreFields=Object.keys(checkFields).filter(k=>!['baseHours','sickHours','overtimeTier1Hours','overtimeTier2Hours','sickPay','grossPay'].includes(k));
   ctx.modal(id ? 'Ret lønudbetaling' : 'Tilføj lønudbetaling', `<div class="form-grid">
+    ${review?`<div class="full"><h3>Godkend forslag fra PDF</h3><p>Angiv optjeningsperiode og løndag, og kontrollér alle beløb. Ukendte linjer bliver ikke gemt.</p>
+    <p>${attr(ctx,(review.warnings||[]).join(' '))}</p><details open><summary>Til manuel kontrol · ${review.unknown.length} linjer</summary><pre class="pay-unknown">${attr(ctx,review.unknown.join('\n'))}</pre></details>
+    <label class="check-field"><input type="checkbox" name="confirmPdf" required>Jeg har kontrolleret tallene mod lønsedlen</label></div>`:''}
     ${selectField(ctx, 'Job', 'jobId', slip.jobId, ctx.state.jobs.map(item => [item.id, item.name]), true)}
     ${field(ctx, 'Lønperiodens første dag', 'periodStart', slip.periodStart, { type: 'date', required: true })}
     ${field(ctx, 'Lønperiodens sidste dag', 'periodEnd', slip.periodEnd, { type: 'date', required: true })}
@@ -410,12 +421,14 @@ function editPayslip(ctx, id) {
     ${field(ctx, 'Overtidstillæg · sats 1 · timer · valgfrit', 'overtimeTier1Hours', slip.overtimeTier1Hours ?? '', { type: 'number', min: 0, max: 744, step: 0.01 })}
     ${field(ctx, 'Overtidstillæg · sats 2 · timer · valgfrit', 'overtimeTier2Hours', slip.overtimeTier2Hours ?? '', { type: 'number', min: 0, max: 744, step: 0.01 })}
     ${field(ctx, 'Sygeløn på lønsedlen · kr. · valgfrit', 'sickPay', slip.sickPay ?? '', { type: 'number', min: 0, max: 100000000, step: 0.01 })}
+    ${moreFields.map(k=>field(ctx,checkFields[k]+' · kr. · valgfrit',k,slip[k]??'',{type:'number',min:0,max:100000000,step:0.01})).join('')}
     <label class="field full"><span>Note · valgfrit</span><textarea name="notes" rows="2" maxlength="5000">${attr(ctx, slip.notes)}</textarea></label>
     <p class="muted field-hint full">Brug ferieberettiget løn som sammenligningsgrundlag og nettobeløbet fra den faktiske lønseddel. Sygdom i appens registreringer vises ved siden af oplysningerne fra lønsedlen.</p></div>`, data => {
+    if(review&&!data.has('confirmPdf'))throw Error('Godkend forslagene før gemning.');
     const updated = { id: slip.id };
     for (const key of ['jobId', 'periodStart', 'periodEnd', 'payday', 'notes']) updated[key] = String(data.get(key) || '').trim();
     for (const key of ['grossPay', 'netPay']) updated[key] = Number(data.get(key));
-    for (const key of ['baseHours', 'overtimeTier1Hours', 'overtimeTier2Hours', 'sickHours', 'sickPay']) if (String(data.get(key) ?? '').trim()) updated[key] = Number(data.get(key));
+    for (const key of [...moreFields,'baseHours', 'overtimeTier1Hours', 'overtimeTier2Hours', 'sickHours', 'sickPay']) if (String(data.get(key) ?? '').trim()) updated[key] = Number(data.get(key));
     const current = ctx.state.payslips || [];
     const duplicate = current.find(item => item.id !== updated.id && item.jobId === updated.jobId
       && item.periodStart === updated.periodStart && item.periodEnd === updated.periodEnd && item.payday === updated.payday);
@@ -447,7 +460,7 @@ async function importPayslips(ctx, file) {
       const item = { ...incomingSlip, jobId };
       const existing = merged.find(slip => slip.jobId === jobId && ((slip.periodStart === item.periodStart && slip.periodEnd === item.periodEnd && slip.payday === item.payday) || slip.id === item.id));
       if (existing) {
-        if (['periodStart', 'periodEnd', 'payday', 'grossPay', 'netPay', 'baseHours', 'overtimeTier1Hours', 'overtimeTier2Hours', 'sickHours', 'sickPay'].some(key => existing[key] !== item[key])) {
+        if (['periodStart','periodEnd','payday','netPay',...Object.keys(checkFields)].some(key => existing[key] !== item[key])) {
           ctx.toast('En gemt udbetaling har andre oplysninger. Ret den eksisterende udbetaling før import.');
           return false;
         }
@@ -526,6 +539,19 @@ function savePreferences(ctx, data) {
   saveChange(ctx, 'Dine avancerede indstillinger er gemt.');
 }
 
+function checkRateChanges(job,updated,from,data) {
+  const keys=(job.payroll?.events||[]).filter(e=>e.approved&&(!e.to||e.to>=from))
+    .flatMap(e=>e.changes.filter(c=>job[c.field]!==updated[c.field]).map(c=>[c.field,e.from>from?e.from:from]));
+  if(!keys.length||data.has('acceptRegulated'))return;
+  const lines=keys.map(([field,d])=>{
+    const old=effectiveJob(job,d),next=effectiveJob(updated,d);
+    return (payrollProfileFields[field]?.[0]||field)+' '+d+' · '+old[field]+' → '+next[field];
+  });
+  throw Error('En godkendt regulering gælder også for de ændrede felter. '+lines.join(' · ')+'. Kontrollér dobbeltregulering og markér godkendelse.');
+}
+const confirmRegulated=job=>job.payroll?.events?.some(r=>r.approved)?
+  '<label class="check-field full"><input type="checkbox" name="acceptRegulated">Jeg har kontrolleret, at beløbene er før øvrige godkendte reguleringer.</label>':'';
+
 function editJob(ctx, id) {
   const job = id ? getJob(ctx, id) : defaultJob({ name: '', hourlyRate: 0, overtimeRate: 0 });
   if (!job) return;
@@ -549,7 +575,7 @@ function editJob(ctx, id) {
     <div class="full form-section-title"><h3>Pension, opsparing & fravær</h3></div>
     ${field(ctx, 'Pension · eget bidrag %', 'pensionEmployee', job.pensionEmployee, { type: 'number', min: 0, max: 100, step: 0.01 })}${field(ctx, 'Pension · arbejdsgiver %', 'pensionEmployer', job.pensionEmployer, { type: 'number', min: 0, max: 100, step: 0.01 })}
     ${selectField(ctx, 'Pensionsgrundlag', 'pensionBase', job.pensionBase || 'gross', Object.entries(pensionBases), true)}
-    ${field(ctx, 'Frivalgsopsparing %', 'choicePercent', job.choicePercent, { type: 'number', min: 0, max: 100, step: 0.01 })}${field(ctx, 'Feriepenge / ferieopsparing %', 'holidayPercent', job.holidayPercent, { type: 'number', min: 0, max: 100, step: 0.01 })}${field(ctx, 'Feriedage pr. år', 'holidayDays', job.holidayDays, { type: 'number', min: 0, max: 100, step: 0.5 })}${field(ctx, 'Feriefridage pr. år', 'freeHolidayDays', job.freeHolidayDays, { type: 'number', min: 0, max: 100, step: 0.5 })}${field(ctx, 'Løn ved sygdom %', 'sickPayPercent', job.sickPayPercent, { type: 'number', min: 0, max: 100, step: 0.01, hint: 'Andel af dagsnorm og timeløn ved en sygedag.' })}<label class="field full"><span>Kontraktnoter</span><textarea name="notes" rows="3" placeholder="Supplerende aftaler om ferie, sygdom eller ansættelse">${attr(ctx, job.notes || '')}</textarea></label><p class="muted field-hint full">Ændringer anvendes på alle registreringer tilknyttet dette job. Opret et nyt job ved en ny satsperiode, hvis tidligere lønberegninger skal beholde deres satser.</p></div>`;
+    ${field(ctx, 'Frivalgsopsparing %', 'choicePercent', job.choicePercent, { type: 'number', min: 0, max: 100, step: 0.01 })}${field(ctx, 'Feriepenge / ferieopsparing %', 'holidayPercent', job.holidayPercent, { type: 'number', min: 0, max: 100, step: 0.01 })}${field(ctx, 'Feriedage pr. år', 'holidayDays', job.holidayDays, { type: 'number', min: 0, max: 100, step: 0.5 })}${field(ctx, 'Feriefridage pr. år', 'freeHolidayDays', job.freeHolidayDays, { type: 'number', min: 0, max: 100, step: 0.5 })}${field(ctx, 'Løn ved sygdom %', 'sickPayPercent', job.sickPayPercent, { type: 'number', min: 0, max: 100, step: 0.01, hint: 'Andel af dagsnorm og timeløn ved en sygedag.' })}<label class="field full"><span>Kontraktnoter</span><textarea name="notes" rows="3" placeholder="Supplerende aftaler om ferie, sygdom eller ansættelse">${attr(ctx, job.notes || '')}</textarea></label><p class="muted field-hint full">Redigér kontraktens grundvilkår her. Planlagte reguleringer gælder oveni. Brug Lønregler &amp; Aftaler til fremtidige ændringer.</p>${confirmRegulated(job)}${id?field(ctx,'Grundvilkår gælder fra','validFrom',todayISO(),{type:'date',required:true,max:todayISO(),full:true})+'<label class="check-field full"><input type="checkbox" name="approvePast">Jeg godkender genberegning fra en tidligere dato</label>':''}</div>`;
   ctx.modal(id ? 'Ret job & kontrakt' : 'Opret job & kontrakt', html, data => {
     const name = String(data.get('name') || '').trim();
     if (!name) { ctx.toast('Giv jobbet et navn.'); return false; }
@@ -571,12 +597,26 @@ function editJob(ctx, id) {
       else if (value === '') delete updated[key];
     }
     if (updated.periodType === '14days' && !updated.periodAnchor) { ctx.toast('Vælg første dag i en 14-dages lønperiode.'); return false; }
+    if(id&&data.get('validFrom')){
+      const from=String(data.get('validFrom'));
+      if(from>todayISO()||(from<todayISO()&&!data.has('approvePast')))throw Error('Godkend genberegning eller vælg dags dato.');
+      checkRateChanges(job,updated,from,data);
+      Object.assign(updated,retainHistory(job,updated,from,uid(),'Redigeret kontrakt'));
+    }
     const jobs = ctx.state.jobs.some(item => item.id === updated.id) ? ctx.state.jobs.map(item => item.id === updated.id ? updated : item) : [...ctx.state.jobs, updated];
     const validation = validateState({ ...ctx.state, jobs, settings: { ...ctx.state.settings, defaultJobId: ctx.state.settings.defaultJobId || updated.id } });
     if (!validation.ok) { ctx.toast(validation.errors[0] || 'Kontrollér oplysningerne i kontrakten.'); return false; }
+    const previousJobs=ctx.state.jobs,previousDefault=ctx.state.settings.defaultJobId;
     ctx.state.jobs = jobs;
     if (!ctx.state.settings.defaultJobId) ctx.state.settings.defaultJobId = updated.id;
-    return saveChange(ctx, id ? 'Kontrakten er opdateret.' : 'Dit job er oprettet.');
+    if(!id)return saveChange(ctx,'Dit job er oprettet.');
+    try{
+      if(ctx.save()===false)throw Error('Kunne ikke gemme');
+      ctx.toast('Kontrakten er opdateret.');return true;
+    }catch{
+      ctx.state.jobs=previousJobs;ctx.state.settings.defaultJobId=previousDefault;
+      ctx.render();ctx.toast('Ændringen kunne ikke gemmes. De tidligere lønvilkår er bevaret.');return false;
+    }
   });
   const form = document.querySelector('dialog[open] form');
   const showRates = () => {
@@ -632,7 +672,7 @@ function editPlan(ctx, id) {
   if (plan.date) plan = { ...plan, from: plan.date, to: plan.date, weekdays: [safeDate(plan.date).getDay() || 7], scheme: plan.scheme || getJob(ctx, plan.jobId)?.scheme || '3' };
   const listSelect = (label, name, values, value) => selectField(ctx, label, name, value, [['', 'Ikke valgt'], ...Array.from(new Set([...values, ...(value ? [value] : [])])).map(text => [text, text])]);
   const dates = singleDate ? field(ctx, 'Dato', 'from', plan.from, { type: 'date', required: true }) : `${field(ctx, 'Fra dato', 'from', plan.from, { type: 'date', required: true })}${field(ctx, 'Til og med', 'to', plan.to, { type: 'date', required: true })}<fieldset class="field full weekday-picker"><legend>Arbejdsdage</legend><div class="check-group">${weekdays.map((day, index) => `<label><input type="checkbox" name="weekdays" value="${index + 1}"${checked(plan.weekdays.map(Number).includes(index + 1))}><span>${day.slice(0, 3)}</span></label>`).join('')}</div></fieldset>`;
-  ctx.modal(id ? 'Ret arbejdsplan' : 'Tilføj arbejdsplan', `<div class="form-grid">${field(ctx, 'Navn på planen', 'title', plan.title, { required: true, placeholder: 'Fx fast ugeplan' })}${selectField(ctx, 'Job', 'jobId', plan.jobId, ctx.state.jobs.map(item => [item.id, item.name]))}${selectField(ctx, 'Plantype', 'planKind', planKind, [['work', 'Arbejdsdag'], ['weeklyOff', 'Ugentlig fridag'], ...Object.entries(typeLabels).filter(([key]) => key !== 'work'), ...(['unknown', 'unassigned'].includes(planKind) ? [[planKind, planKind === 'unknown' ? 'Uafklaret plan' : 'Ingen bemanding']] : [])])}${dates}${schemeField(ctx, plan.scheme)}${listSelect('Vogn / arbejdssted', 'vehicle', ctx.state.vehicles, plan.vehicle)}${listSelect('Turnummer', 'route', ctx.state.routes, plan.route)}<div class="full form-grid" data-plan-time-fields>${field(ctx, 'Starttid · valgfrit', 'start', plan.start, { type: 'time' })}${field(ctx, 'Sluttid · valgfrit', 'end', plan.end, { type: 'time' })}</div><p class="muted field-hint full">Ugentlige fridage gemmes uden tider. Arbejder du alligevel på dagen, foreslår registreringen fuldt overarbejde. Lad begge tidsfelter være tomme for en heldagsplan. Timer og løn tæller først efter registrering.</p></div>`, data => {
+  ctx.modal(id ? 'Ret arbejdsplan' : 'Tilføj arbejdsplan', `<div class="form-grid">${field(ctx, 'Navn på planen', 'title', plan.title, { required: true, placeholder: 'Fx fast ugeplan' })}${selectField(ctx, 'Job', 'jobId', plan.jobId, ctx.state.jobs.map(item => [item.id, item.name]))}${selectField(ctx, 'Plantype', 'planKind', planKind, [['work', 'Arbejdsdag'], ['weeklyOff', 'Ugentlig fridag'], ...Object.entries(typeLabels).filter(([key]) => key !== 'work'), ...(['unknown', 'unassigned'].includes(planKind) ? [[planKind, planKind === 'unknown' ? 'Uafklaret plan' : 'Ingen bemanding']] : [])])}${dates}${plan.originalCollectionDate?`<p class="full">Oprindelig tømmedag ${attr(ctx,plan.originalCollectionDate)}. Afvent køreplanen, før du vælger Arbejdsdag.</p>`:''}${schemeField(ctx, plan.scheme)}${listSelect('Vogn / arbejdssted', 'vehicle', ctx.state.vehicles, plan.vehicle)}${listSelect('Turnummer', 'route', ctx.state.routes, plan.route)}<div class="full form-grid" data-plan-time-fields>${field(ctx, 'Starttid · valgfrit', 'start', plan.start, { type: 'time' })}${field(ctx, 'Sluttid · valgfrit', 'end', plan.end, { type: 'time' })}${field(ctx,'Ubetalt pause · minutter','breakMinutes',plan.breakMinutes??'',{type:'number',min:0,max:1439,step:1})}</div><p class="muted field-hint full">Ugentlige fridage gemmes uden tider. Arbejder du alligevel på dagen, foreslår registreringen fuldt overarbejde. Lad begge tidsfelter være tomme for en heldagsplan. Timer og løn tæller først efter registrering.</p></div>`, data => {
     const from = String(data.get('from') || '');
     const to = singleDate ? from : String(data.get('to') || '');
     const chosenDays = singleDate ? [safeDate(from).getDay() || 7] : data.getAll('weekdays').map(Number);
@@ -643,7 +683,10 @@ function editPlan(ctx, id) {
     const kind = restDay ? 'off' : chosenKind;
     const start = kind === 'work' ? String(data.get('start') || '') : '', end = kind === 'work' ? String(data.get('end') || '') : '';
     if (Boolean(start) !== Boolean(end) || (start && start === end)) { ctx.toast('Angiv både start og slut, eller lad begge være tomme. Tiderne må ikke være ens.'); return false; }
+    if(plan.originalCollectionDate&&plan.kind==='unassigned'&&kind==='work'&&!start)throw Error('Indtast vagttiderne fra den endelige køreplan først.');
     const updated = { ...plan, title: String(data.get('title') || '').trim(), jobId: String(data.get('jobId')), from, to, weekdays: chosenDays, scheme: String(data.get('scheme')), kind, restDay, start, end, vehicle: String(data.get('vehicle') || ''), route: String(data.get('route') || '') };
+    if(kind!=='work'||!start||!data.get('breakMinutes'))delete updated.breakMinutes;
+    else updated.breakMinutes=Number(data.get('breakMinutes'));
     if (singleDate) { updated.date = from; delete updated.from; delete updated.to; delete updated.weekdays; }
     else delete updated.date;
     const plans = ctx.state.plans.some(item => item.id === updated.id) ? ctx.state.plans.map(item => item.id === updated.id ? updated : item) : [...ctx.state.plans, updated];
@@ -713,21 +756,40 @@ function exportCSV(ctx) {
 }
 
 async function importBackup(ctx, file) {
+  const ticket = Symbol();
+  importBackup.current = ticket;
   if (!file) return;
   if (ctx.isDemo) { ctx.toast('Skift til dine egne data, før du importerer en sikkerhedskopi.'); return; }
   if (ctx.timer?.snapshot?.()) { ctx.toast('Afslut timerens arbejdsdag, før du importerer en sikkerhedskopi.'); return; }
   if (file.size > 10 * 1024 * 1024) { ctx.toast('Filen er for stor. Vælg en sikkerhedskopi under 10 MB.'); return; }
   try {
+    const original = ctx.state, before = JSON.stringify(original);
+    const unchanged = () => importBackup.current === ticket && original === ctx.state && JSON.stringify(ctx.state) === before;
     const data = JSON.parse(await file.text());
+    if (importBackup.current !== ticket) return;
+    if (!unchanged()) {ctx.toast('Data blev ændret, mens filen blev læst. Vælg kopien igen.');return;}
     const validation = validateState(data);
     if (!validation.ok) { ctx.toast(`Kopien kunne ikke indlæses: ${(validation.errors || []).slice(0, 2).join(' ') || 'Ugyldigt dataformat.'}`); return; }
     const incoming = validation.state;
     if (ctx.isDemo || ctx.timer?.snapshot?.()) { ctx.toast('Skift til dine egne data og afslut timeren, før sikkerhedskopien importeres.'); return; }
-    let applied = false;
-    ctx.showConfirm('Importér sikkerhedskopi?', `${ctx.needsRecovery ? 'Download først de oprindelige data fra fejlmeddelelsen, før du erstatter dem. ' : ''}Kopien indeholder ${incoming.entries.length} registreringer, ${incoming.jobs.length} job og ${incoming.plans.length} arbejdsplaner. Den erstatter alle nuværende data på denne enhed. Download gerne en sikkerhedskopi først.`, () => {
+    ctx.showConfirm('Importér sikkerhedskopi?', `${ctx.needsRecovery ? 'Download først de oprindelige data fra fejlmeddelelsen, før du erstatter dem. ' : ''}Kopien indeholder ${incoming.entries.length} registreringer, ${incoming.jobs.length} job og ${incoming.plans.length} arbejdsplaner. Den erstatter hele arbejdsrummet, også lønregler og historik. Hvis du er logget ind, synkroniseres ændringen med kontoen. Hent gerne en sikkerhedskopi først.`, () => {
       if (ctx.isDemo || ctx.timer?.snapshot?.()) { ctx.toast('Skift til dine egne data og afslut timeren, før sikkerhedskopien importeres.'); return false; }
-      if (!applied) { Object.assign(ctx.state, incoming); ui.work = { query: '', job: '', type: '', month: '' }; applied = true; }
-      return saveChange(ctx, 'Din sikkerhedskopi er importeret.', { restoreBackup: true });
+      if (!unchanged()) {ctx.toast('Kontrollér de ændrede data, og vælg kopien igen.');return false;}
+      ui.work = { query: '', job: '', type: '', month: '' };
+      if (ctx.restoreBackup) {
+        const ok = ctx.restoreBackup(incoming);
+        if (ok) ctx.toast('Din sikkerhedskopi er importeret.');
+        return ok;
+      }
+      // Contexts without a workspace controller receive an exact replacement too.
+      const replace = next => {
+        for (const key of Object.keys(ctx.state)) if (!Object.hasOwn(next, key)) delete ctx.state[key];
+        Object.assign(ctx.state, next);
+      };
+      replace(incoming);
+      const ok = saveChange(ctx, 'Din sikkerhedskopi er importeret.', { restoreBackup: true });
+      if (!ok) replace(JSON.parse(before));
+      return ok;
     });
   } catch { ctx.toast('Filen kunne ikke læses. Vælg en gyldig JSON-sikkerhedskopi fra Arbejde.'); }
 }
@@ -778,15 +840,23 @@ function reviewPayrollProfile(ctx, state, profile, jobId) {
   }).join('');
   const notePreview = profile.note ? `<h3>${preview.noteAdded ? 'Note tilføjes til kontrakten' : 'Noten findes allerede i kontrakten'}</h3><p>${attr(ctx, profile.note).replace(/\r?\n/g, '<br>')}</p>` : '';
   const registered = state.entries.filter(entry => entry.jobId === jobId).length;
-  const history = registered ? `<p class="notice">Når du gemmer, genberegner appen lønoverslag for ${registered === 1 ? 'jobbets ene registrering' : `jobbets ${registered} registreringer`} med de nye vilkår.</p>` : '';
+  const history = registered ? `<p class="notice">Fra den valgte dato genberegner appen lønoverslag for ${registered === 1 ? 'jobbets ene registrering' : `jobbets ${registered} registreringer`} med de nye vilkår.</p>` : '';
   const html = `<p>Opdatér lønvilkår for <strong>${attr(ctx, preview.job.name)}</strong>.</p>
+    ${confirmRegulated(preview.job)}${field(ctx,'Brug satser fra','validFrom',todayISO(),{type:'date',required:true,max:todayISO()})}
+    <label class="check-field"><input type="checkbox" name="approvePast">Godkend eventuel historisk genberegning</label>
     <div class="table-wrap"><table class="data-table payroll-profile-table"><thead><tr><th scope="col">Vilkår</th><th scope="col">Nuværende</th><th scope="col">Fra lønprofil</th></tr></thead><tbody>${rows}</tbody></table></div>${notePreview}${history}`;
-  ctx.modal('Gennemgå lønprofil', html, () => {
+  ctx.modal('Gennemgå lønprofil', html, data => {
     if (ctx.state !== state || !payrollProfileAllowed(ctx)) return false;
     const update = preparePayrollContract(state, jobId, profile);
     if (update.error) { ctx.toast(update.error); return false; }
     const previousJobs = state.jobs;
-    state.jobs = update.jobs;
+    const from=data?.get?.('validFrom')||todayISO();
+    if(from>todayISO()||(from<todayISO()&&!data?.has('approvePast')))throw Error('Godkend historisk genberegning eller vælg dags dato.');
+    checkRateChanges(update.job,update.jobs.find(j=>j.id===jobId),from,data);
+    // An initial profile effective before the start of employment has no earlier pay period.
+    const initial=profile.contract.startDate && from<=profile.contract.startDate &&
+      !state.entries.some(e=>e.jobId===jobId&&e.date<from) && !update.job.payroll;
+    state.jobs = update.jobs.map(j=>j.id===jobId&&!initial?retainHistory(update.job,j,from,uid(),'Importeret lønprofil'):j);
     try {
       if (ctx.save() === false) throw new Error('Kunne ikke gemme');
     } catch {
@@ -856,7 +926,7 @@ function act(ctx, button) {
   }
   if (action === 'delete-job') {
     if (ctx.timer?.snapshot?.()?.jobId === id) { ctx.toast('Afslut timerens arbejdsdag, før jobbet slettes.'); return; }
-    if (ctx.state.entries.some(entry => entry.jobId === id) || ctx.state.plans.some(plan => plan.jobId === id) || (ctx.state.payslips || []).some(slip => slip.jobId === id)) { ctx.toast('Jobbet bruges af registreringer, arbejdsplaner eller lønudbetalinger. Flyt eller slet dem, før jobbet slettes.'); return; }
+    if (getJob(ctx,id)?.payroll || ctx.state.entries.some(entry => entry.jobId === id) || ctx.state.plans.some(plan => plan.jobId === id) || (ctx.state.payslips || []).some(slip => slip.jobId === id)) { ctx.toast('Jobbet bruges af registreringer, arbejdsplaner eller lønudbetalinger. Flyt eller slet dem, før jobbet slettes.'); return; }
     return ctx.showConfirm('Slet job?', `Kontrakten “${jobName(ctx, id)}” fjernes.`, () => { if (ctx.timer?.snapshot?.()?.jobId === id) { ctx.toast('Afslut timerens arbejdsdag, før jobbet slettes.'); return false; } ctx.state.jobs = ctx.state.jobs.filter(job => job.id !== id); if (ctx.state.settings.defaultJobId === id) ctx.state.settings.defaultJobId = ctx.state.jobs[0]?.id || ''; return saveChange(ctx, 'Jobbet er slettet.'); });
   }
   if (action === 'new-list-item') return editListItem(ctx, list);

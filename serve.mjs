@@ -9,7 +9,7 @@ const port = Number(process.env.PORT || 4173);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT skal være et heltal mellem 1 og 65535.');
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.wasm': 'application/wasm', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2',
   '.md': 'text/markdown; charset=utf-8', '.txt': 'text/plain; charset=utf-8'
@@ -47,7 +47,8 @@ const server = createServer(async (req, res) => {
     const info = await stat(file);
     if (info.isDirectory()) file = resolve(file, 'index.html');
     const contents = await readFile(file);
-    res.writeHead(200, { ...headers, 'Content-Type': types[extname(file)] || 'application/octet-stream', 'Content-Length': contents.length });
+    const policy = pathname === '/assets/ocr/reader.js' ? {'Content-Security-Policy': "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'"} : {};
+    res.writeHead(200, { ...headers, ...policy, 'Content-Type': types[extname(file)] || 'application/octet-stream', 'Content-Length': contents.length });
     res.end(req.method === 'HEAD' ? undefined : contents);
   } catch (error) {
     reply(res, error.code === 'EACCES' ? 403 : 404, 'Filen findes ikke.');

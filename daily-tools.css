@@ -10,6 +10,11 @@
 .daily-profile-note {
   overflow-wrap: anywhere;
 }
+.timer-estimate {padding:12px 14px;border:1px solid #896338;border-radius:12px;margin:12px 0;color:#ffcf95;font-size:.95rem;font-weight:600;line-height:1.55;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.timer-estimate:empty {display:none}
+.work-timer .timer-buttons button {min-height:46px}
+.work-timer .timer-hint {font-size:.8rem;color:#cdb99f}
+@media (max-width:500px) { .work-timer .timer-clock {font-size:clamp(34px,10vw,50px)} .work-timer .timer-details {gap:16px} }
 
 .work-timer-top > div,
 .timer-details > span,
