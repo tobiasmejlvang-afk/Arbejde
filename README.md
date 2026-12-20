@@ -1,4 +1,12 @@
-# Arbejde · Tid & Løn 3.5.3
+# Arbejde · Tid & Løn 3.5.4
+
+## Julekørsel og lønkontrol
+
+I **Løn → Lønperiode** viser **Heraf søn- og helligdage** den del af bruttolønnen, du har tjent på disse dage. Du kan se timer, minutter og tillæg samlet og følge de enkelte tidsrum i lønforklaringen. Den 24. og 31. december har særlige ATL-regler. Se [lønreglerne](PAYROLL-RULES.md) og [ændringer i 3.5.4](CHANGELOG.md).
+
+Du kan køre denne version lokalt med Node.js 22.13 eller nyere. Start `npm start` i mappen med `package.json`, og åbn [den lokale app](http://127.0.0.1:4173/). Den lokale adresse har sit eget browserlager. Tag en sikkerhedskopi af eventuelle eksisterende data før import.
+
+## Vejledninger og offentlig version
 
 [Åbn Arbejde på GitHub Pages](https://tobiasmejlvang-afk.github.io/Arbejde/). Åbn [brugervejledningen](USER-GUIDE.md) for registrering, kontrol og installation. Læs [opgraderingsvejledningen](MIGRATION-3.5.3.md) før brug af eksisterende data.
 

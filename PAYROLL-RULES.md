@@ -1,4 +1,4 @@
-# Lønregler · motor 3.5.3
+# Lønregler · motor 3.5.4
 
 ## Beslutningsrækkefølge
 
@@ -26,6 +26,18 @@ Grundløn for overtid indgår én gang. Ved tillæg lægges det valgte tillæg t
 **Kombinér** lægger den valgte lønart til. **Højeste** sammenligner de konkurrerende timesatser med det eksisterende overtidstillæg. **Erstat** vælger reglen med højest prioritet og dernæst højeste beløb. Den erstatter overtidstillæg og øvrige konkurrerende timesatser. Kun kombinerbare tillæg med højere prioritet bevares. Fast dagsbetaling sammenlignes med andre dagsbeløb. Minimum vurderes særskilt. Regler med sluttid før start løber over midnat. Datoens klassifikation følger de faktiske intervaller.
 
 Ved arbejdsfri helligdag registreres fri eller feriefridag på helligdagen. En timebaseret særbetaling kræver et eksplicit timegrundlag, mens et dagsbeløb kan angives direkte. Der skabes ingen udført arbejdstid. Ubetalte pauser uden tidspunkt fordeles konservativt efter [RULES.md](RULES.md). Tidsbestemte tillæg kontrolleres manuelt ved ukendt pauseplacering.
+
+## Søn- og helligdage samt julekørsel
+
+Ved automatisk ATL-fordeling med fast arbejdstid får de arbejdede minutter på søndage og officielle helligdage sats 2. Falder en helligdag på en søndag, anvendes satsen én gang. Datoen skifter ved midnat, og registrerede ubetalte pauser er trukket fra. Det gælder også vagter uden gemte normtider. Manuelle valg bevares. En hel ekstra lørdag følger jobbets valg for fridage og ekstra arbejdsdage. Fordelingen skal kontrolleres mod den konkrete arbejdstidsordning.
+
+Juleaftensdag og nytårsaftensdag har deres egen regel. Den høje sats gælder fra kl. 06.00 eller normal arbejdstids begyndelse til samme tidspunkt næste dag. Dagen efter er i begge tilfælde en officiel helligdag. Ved en fast normal mødetid bruges denne. Med **Faktisk start** som grundlag bruges dagens start som skøn for normal mødetid. Ved en vagt fra dagen før uden aftalt mødetid bruges kl. 06.00. Kontrollér en tidlig start mod vagtplanen. En dag helt uden en almindelig arbejdsperiode på disse to datoer får ingen ekstra dagsgaranti og bruger ingen normaldag i ugen.
+
+**Heraf søn- og helligdage** viser de faktiske timer på kalenderens søn- og helligdage, med grundløn og gældende timetillæg. Dagsbeløb, tømninger, garanti, minimum og frihedskonto holdes uden for linjen. Beløbet er allerede med i brutto. Tillægsdelen beregnes efter afrunding af lønarter og grundløn og kan afvige med en øre fra et tillæg afrundet for sig.
+
+Betaling for en arbejdsfri helligdag kræver en aktiv regel og den relevante registrering. Ved arbejde på den samme kalenderdato tilbageholdes fridagsbeløbet til manuel kontrol. Optjening og udbetaling fra frihedskontoen afstemmes særskilt. Ved dagrenovation beregnes 9,6 % for indkøring og 21 % for helligdagskørsel på den aftalte stykpris inklusive anciennitet inden for normen. Appen lægger ikke disse procenter på timelønnen.
+
+Se [ATL og 3F 2025–2028, § 7](https://cdn.fstyr.dk/faerdselsstyrelsen/Media/638894736329582410/2025-2028%20ATL%20og%203F%20-%20Transport-%20og%20logistikoverenskomst.pdf#page=33), [§ 11](https://cdn.fstyr.dk/faerdselsstyrelsen/Media/638894736329582410/2025-2028%20ATL%20og%203F%20-%20Transport-%20og%20logistikoverenskomst.pdf#page=40) og [Dagrenovation §§ 3–4](https://cdn.fstyr.dk/faerdselsstyrelsen/Media/638894736329582410/2025-2028%20ATL%20og%203F%20-%20Transport-%20og%20logistikoverenskomst.pdf#page=116).
 
 ## Opsparing, kontrol og kildegrænser
 
