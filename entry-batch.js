@@ -1,4 +1,4 @@
-import {addDays, calculateAll, clockChange, dailyNorm, dateLabel, hours, isPlannedRestDay, isRestDay, money, uid, validateEntry, weekStart, workDate} from './domain.js';
+import {addDays, calculateAll, clockChange, dailyNorm, dateLabel, durationText, hours, isPlannedRestDay, isRestDay, money, uid, validateEntry, weekStart, workDate} from './domain.js';
 import {classifyDay} from './calendar.js';
 import {plansForDate} from './daily-tools.js';
 
@@ -74,7 +74,12 @@ export function prepareBatch(state,entry,{until=entry.date,mode='weekdays',days=
     const shift={...entry,date,id:editId||uid(),extras:entry.extras.map(extra=>editId?extra:{...extra,id:uid()})};
     if (entry.normalDate && validDate(entry.normalDate)) shift.normalDate=addDays(date,offset);
     const normal=workDate(shift,job);
-    if (!editId && entry.planId && !plansForDate(state,normal,{personal:false}).some(p=>p.id===entry.planId && p.jobId===entry.jobId)) shift.planId='';
+    if (!editId && entry.planId) {
+      const covered = day => plansForDate(state,day,{personal:false}).some(p=>p.id===entry.planId && p.jobId===entry.jobId);
+      // A repeated overnight shift could otherwise claim the same occurrence
+      // once by its normal date and again by the following shift's start.
+      if (!covered(normal) && (range.dates.length>1 || date===normal || !covered(date))) shift.planId='';
+    }
     const off=shift.type==='work' && offByDate.get(normal);
     if (off) offEntries.push(off);
     if (shift.type==='work') {
@@ -130,7 +135,10 @@ export function projectBatch(state,batch) {
   const weeks=new Set(rows.filter(row=>!row.errors.length).map(row=>weekStart(row.normal)));
   if (!weeks.size) return;
   const dates=new Set([...weeks].flatMap(monday=>Array.from({length:7},(_,i)=>addDays(monday,i))));
-  const relevant=previewEntries.filter(e=>e.jobId===job.id && dates.has(workDate(e,job)));
+  // A night shift assigned to Monday can start on the calendar Sunday
+  // of a proposed holiday benefit in the preceding week.
+  const offDates=new Set(rows.filter(r=>!r.errors.length&&r.shift.type==='off').map(r=>r.shift.date));
+  const relevant=previewEntries.filter(e=>e.jobId===job.id && (dates.has(workDate(e,job)) || offDates.has(e.date)));
   const results=new Map(calculateAll({...state,entries:relevant}).map(row=>[row.entry.id,row]));
   for (const row of rows) {
     if (row.errors.length) continue;
@@ -170,6 +178,7 @@ export function showBatch(form,state,batch,escape) {
       <span>${shift.restDay?'Ugentlig fridag · ':''}${off&&!errors.length?'Erstatter fridag · ':''}${result?(result.rateMissing?'Udfyld lønsats':money(result.grossPay)):''}</span>
       ${result?`<span>Arbejdet ${hours(result.actualHours)} t. · Betalt ${hours(result.paidHours)} t. · Overarbejde ${hours(result.overtimeHours)} t.</span>`:''}
       ${result && (result.overtimeHours || shift.overtimeMode==='manual')?`<span>Sats 1 <b>${hours(result.overtimeTier1Hours)} t.</b> · Sats 2 <b>${hours(result.overtimeTier2Hours)} t.</b></span>`:''}
+      ${result?.sundayHolidayHours?`<span>Heraf søn- og helligdage · ${durationText(result.sundayHolidayHours)}${result.rateMissing?'':' · '+money(result.sundayHolidayPay)+' inkl. timetillæg'}</span>`:''}
       ${warnings.map(w=>'<span class="entry-review-alert">'+escape(w)+'</span>').join('')}</li>`;
   }).join('');
   display.innerHTML=rows.length?`<div class="entry-review-title">Forhåndsvisning · ${rows.length} ${rows.length===1?'dato':'datoer'}

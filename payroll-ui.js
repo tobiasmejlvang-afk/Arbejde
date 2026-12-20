@@ -1,5 +1,5 @@
 import {classifyDay} from './calendar.js';
-import {uid,todayISO,addDays,paydaysBetween,payPeriod,validateState,summarize,calculateAll,hours,money,dateLabel,defaultJob} from './domain.js';
+import {uid,todayISO,addDays,paydaysBetween,payPeriod,validateState,summarize,calculateAll,hours,durationText,money,dateLabel,defaultJob} from './domain.js';
 import {ENGINE,amounts,accounts,checkFields,conditions,formats,bases,payCalendar,atl2027,suggestedSavings,effectiveJob} from './payroll.js';
 import {retroAudit,reconcileHistory,readSlip,simulate,planForecast,savingsLedger,advice,selfTest} from './payroll-review.js';
 import {periodToolbar,workspaceHeading,renderWageWorkspace} from './experience.js';
@@ -45,7 +45,7 @@ function rulePage(ctx){
     <p class="muted">${now.overtimeRule==='atlFixed'?'ATL · kompatibilitet':'Manuel overtid'} · ${now.overtimeRateType==='supplement'?'Tillæg oven i grundløn':'Fulde satser inkl. grundløn'} · ${now.weekDays?now.weekDays+' dage à '+now.dayHours+' t.':now.scheme+'-dagesordning'}</p>`,
     button('add:event','Ny regulering','primary')+button('add:profile','Aftale og grundlag'))+
     section('Søn- og helligdagsbetaling',historyRows(p.rules||[],'rules')+historyRows(p.days||[],'days'),button('add:rule','Tilføj lønregel')+button('add:day','Tilføj mærkedag'),
-      'ATL-kompatibilitet bruger sats 2 på søn- og helligdage. Vælg Erstat ved en særskilt aftale, der træder i stedet for overtidstillægget.')+
+      'ATL bruger automatisk sats 2 på søn- og helligdage og fra normal start jule- og nytårsaftensdag. Manuel fordeling på jobbet kræver særskilt kontrol. Vælg Erstat ved en særskilt aftale, der træder i stedet for overtidstillægget.')+
     section('Reguleringer og aftalehistorik',historyRows(p.events||[],'events')+
       (p.history||[]).map(h=>pair('Kontraktændring '+h.from,Object.keys(h.values).map(k=>amounts[k]||settings[k]||k).join(', '))).join(''),
       button('atl','Se ATL 2027')+button('savings','Foreslået opsparingsprofil'))+
@@ -95,6 +95,11 @@ function calendarLines(events){
     ${r.week?`<div class="pay-grid">${['Uge','14 dage','Måned','År'].map((l,i)=>pair(l,money([r.week,r.fortnight,r.month,r.year][i]))).join('')}</div>`:''}
     <small>${esc(r.event.source)} · ${esc(status[r.event.status])}</small></div>`).join('')||message('Ingen reguleringer endnu. Kun godkendte ændringer påvirker beregningen.');
 }
+function specialWork(r){
+  if(!r.sundayHolidayHours)return '';
+  return pair('Heraf søn- og helligdage · '+durationText(r.sundayHolidayHours),
+    r.rateMissing?'Kontrollér satser':money(r.sundayHolidayPay)+' inkl. '+money(r.sundayHolidaySupplementPay)+' i timetillæg');
+}
 function explanation(r){
   const e=r.entry,j=r.job;
   return `<details class="pay-detail"><summary><span>${esc(labelDate(e.date))} · ${esc(r.classification.label)}<small>${esc(e.start?e.start+'–'+e.end:e.type)} · ${timeText(r.actualHours)} arbejdet</small></span><b>${money(r.grossPay)}</b></summary>
@@ -102,10 +107,10 @@ function explanation(r){
     ${pair('Pause',(e.breakMinutes||0)+' min. '+(e.paidBreak?'betalt':'ubetalt'))}${pair('Garanti ud over arbejdstid',timeText(r.guaranteeHours))}
     ${pair('Minimum ud over arbejdstid',timeText(r.minimumHours))}${pair('Betalt én gang',timeText(r.paidHours))}
     ${pair('Grundløn / sygeløn',money(r.basePay+r.overtimeBasePay))}${pair('Sats 1 · '+timeText(r.overtimeTier1Hours),money(r.overtimeTier1SupplementPay))}
-    ${pair('Sats 2 · '+timeText(r.overtimeTier2Hours),money(r.overtimeTier2SupplementPay))}${pair('Øvrige tillæg',money(r.extraPay))}
+    ${pair('Sats 2 · '+timeText(r.overtimeTier2Hours),money(r.overtimeTier2SupplementPay))}${pair('Øvrige tillæg',money(r.extraPay))}${specialWork(r)}
     ${pair('Grundlag · egen pension',money(r.employeeBaseAmount))}${pair('Grundlag · arbejdsgiverpension',money(r.employerBaseAmount))}${pair('Samlet brutto',money(r.grossPay))}</div>
     <p>${esc(j.name)} · ${esc(showProfile(j))} · ${j.overtimeRule==='atlFixed'?'ATL':'Manuel'} · ${esc(e.workTimeSource||'Registreret tid')}</p>
-    <div class="pay-timeline">${r.timeline.map(t=>`<div class="pay-block ${t.kind}"><b>${t.date} · ${t.start}–${t.end} · ${hours(t.minutes/60)} t.</b><span>${({regular:'Normaltid',tier1:'Sats 1',tier2:'Sats 2'})[t.kind]} · ${money(t.base)} + ${money(t.ot)} + ${money(t.extra)} pr. time</span><span>${esc(t.profiles.join(' · '))} ${esc(t.rules.join(' · '))}</span></div>`).join('')}</div>
+    <div class="pay-timeline">${r.timeline.map(t=>`<div class="pay-block ${t.kind}"><b>${t.date} · ${esc(classifyDay(t.date).label)} · ${t.start}–${t.end} · ${durationText(t.minutes/60)}</b><span>${({regular:'Normaltid',tier1:'Sats 1',tier2:'Sats 2'})[t.kind]} · ${money(t.base)} + ${money(t.ot)} + ${money(t.extra)} pr. time</span><span>${esc(t.profiles.join(' · '))} ${esc(t.rules.join(' · '))}</span></div>`).join('')}</div>
     ${r.detail.map(x=>pair(x.name+' · '+x.source,money(x.amount))).join('')}
     <div class="pay-grid">${Object.entries(accounts).map(([k,name])=>pair(name,money(r[k]))).join('')}</div>
     ${r.rateMissing?message('Kontrollér manglende satser'):''}${r.overtimeWarnings.map(message).join('')}
@@ -164,7 +169,7 @@ function runSimulation(ctx,years=false){
       ${pair('Faktisk / betalt',timeText(s.actualHours)+' / '+timeText(s.paidHours))}
       ${pair('Akkordgaranti ud over arbejdstid',timeText(s.guaranteeHours))}
       ${pair('Sats 1 / 2',timeText(s.overtimeTier1Hours)+' / '+timeText(s.overtimeTier2Hours))}
-      ${pair('Tillæg i alt',money(s.overtimeTier1SupplementPay+s.overtimeTier2SupplementPay+s.extraPay))}
+      ${pair('Tillæg i alt',money(s.overtimeTier1SupplementPay+s.overtimeTier2SupplementPay+s.extraPay))}${specialWork(s)}
       ${Object.entries(accounts).map(([k,l])=>pair(l,money(s[k]))).join('')}
       ${pair('Arbejdsgiverbetalt værdi',total==null?'Satser mangler':money(total))}
       ${s.overtimeReviewEntries?message('Kontrollér fordelingen af overtid.'):''}</article>`;
@@ -180,8 +185,8 @@ function assistantPage(ctx){
     button('mode',automation[mode]),'Påmindelser og forslag ændrer aldrig dine satser eller registreringer.')+
     section('Arbejdsplan og forventet løn',plans.map(p=>`<div class="pay-event"><b>${esc(labelDate(p.date))} · uge ${p.day.week} · ${esc(p.day.label)}</b>
     <p>${esc(p.plan.title)} · ${p.scheme} dage · ${esc(p.plan.start)}–${esc(p.plan.end)}</p>
-    ${p.problem?message(p.problem):pair('Planlagt / registreret',timeText(p.plannedMinutes/60)+' / '+timeText(p.workedMinutes/60))}
-    ${p.estimate?pair('Prognose inkl. tillæg',p.estimate.rateMissing?'Satser mangler':money(p.estimate.grossPay))+pair('Heraf tillæg',money(p.estimate.extraPay+p.estimate.overtimeTier1SupplementPay+p.estimate.overtimeTier2SupplementPay))+
+    ${p.problem?message(p.problem):pair('Planlagt / registreret',(p.plannedMinutes==null?'Uden tider':timeText(p.plannedMinutes/60))+' / '+timeText(p.workedMinutes/60))}
+    ${p.estimate?pair('Prognose inkl. tillæg',p.estimate.rateMissing?'Satser mangler':money(p.estimate.grossPay))+pair('Heraf tillæg',money(p.estimate.extraPay+p.estimate.overtimeTier1SupplementPay+p.estimate.overtimeTier2SupplementPay))+specialWork(p.estimate)+
       `<button class="button secondary" data-planned-entry="${esc(p.plan.id)}" data-plan-date="${p.date}">Gennemgå vagt</button>`:''}</div>`).join('')||message('Ingen planlagte vagter i perioden.'),'','Prognosen omfatter kun ikke-registrerede vagter med tider. Uoplyste pauser er sat til nul i prognosen.');
 }
 export function payAlerts(ctx){
@@ -324,8 +329,8 @@ function changeItem(ctx,action,key,id){
 function qualityLab(ctx){
   const tests=selfTest(),checked=validateState(ctx.state);
   const mismatch=ctx.calcs.filter(r=>Math.abs(r.basePay+r.overtimePay+r.extraPay-r.grossPay)>0.005);
-  ctx.modal('Quality Lab',`<p class="muted">Lokal kontrol med fiktive vagter. Hele testsuiten er dokumenteret i TEST-REPORT-3.5.3.md.</p>
-    ${pair('App / motor','3.5.3 / '+ENGINE)}${pair('Cache',ctx.cacheVersion||'Ingen aktiv version')}
+  ctx.modal('Quality Lab',`<p class="muted">Lokal kontrol med fiktive vagter. Se ændringer og test i CHANGELOG.md.</p>
+    ${pair('App / motor','3.5.4 / '+ENGINE)}${pair('Cache',ctx.cacheVersion||'Ingen aktiv version')}
     ${pair('Migrering',ctx.migrationStatus)}${pair('Synkronisering',ctx.syncStatus)}
     ${pair('Validering',checked.ok?'Godkendt':checked.errors.join(' '))}
     ${pair('Afvigelser i bruttoløn',mismatch.length)}${pair('Registreringer til kontrol',ctx.calcs.filter(r=>r.rateMissing||r.overtimeWarnings.length).length)}

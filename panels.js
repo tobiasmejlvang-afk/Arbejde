@@ -1,7 +1,7 @@
 import {classifyDay} from './calendar.js';
 import {cycleHelp,routeCycleLabel,routeParity,routeYear} from './route-cycle.js';
 import {checkFields,retainHistory,effectiveJob} from './payroll.js';
-import { defaultJob, defaultPreferences, uid, todayISO, addDays, payPeriod, paydaysBetween, money, hours, summarize, validateState, WASTE_TYPES } from './domain.js';
+import { defaultJob, defaultPreferences, uid, todayISO, addDays, payPeriod, paydaysBetween, money, hours, durationText, summarize, validateState, WASTE_TYPES } from './domain.js';
 import { entryForPlan, plannedRestDay } from './daily-tools.js';
 
 const typeLabels = { work: 'Arbejdsdag', sick: 'Sygdom', off: 'Fridag', holiday: 'Ferie', freeHoliday: 'Feriefridag', absence: 'Fravær' };
@@ -71,13 +71,17 @@ export function renderPeriodSummary(ctx, rows = ctx.rows || [], period = ctx.ran
     ['Overtidstillæg · sats 1', totals.overtimeTier1Hours, totals.overtimeTier1SupplementPay, 'overtimeTier1Hours'],
     ['Overtidstillæg · sats 2', totals.overtimeTier2Hours, totals.overtimeTier2SupplementPay, 'overtimeTier2Hours']
   ];
+  const specialWork = totals.sundayHolidayHours ? `<div data-pay-line="sundayHolidayHours">
+    <dt>Heraf søn- og helligdage<small>${durationText(totals.sundayHolidayHours)} · inkl. timetillæg</small></dt>
+    <dd><strong>${totals.rateMissing?'Kontrollér satser':money(totals.sundayHolidayPay)}</strong>
+    ${totals.rateMissing?'':`<small>Heraf tillæg ${money(totals.sundayHolidaySupplementPay)}</small>`}</dd></div>` : '';
   const slipHours = key => payslips.every(slip => typeof slip[key] === 'number' && Number.isFinite(slip[key]))
     ? hours(payslips.reduce((total, slip) => total + slip[key], 0)) + ' t.' : 'Ikke oplyst';
   const comparison = ctx.periodMode === 'pay' && payslips.length ? `<div class="period-pay-comparison"><h3>Sammenligning af lønperioden</h3><table class="period-hours-comparison"><caption class="muted">Timer fordelt på lønposter</caption><thead><tr><th scope="col">Lønpost</th><th scope="col">App</th><th scope="col">Lønseddel</th></tr></thead><tbody>${payRows.map(([label, quantity, , key]) => `<tr data-pay-hours="${key}"><th scope="row">${label}</th><td><strong>${hours(quantity)} t.</strong></td><td>${slipHours(key)}</td></tr>`).join('')}</tbody></table><p class="muted small">Normal løn omfatter også grundlønnen for overarbejde. Tillæggenes timer indgår allerede i normaltimerne. Lønseddeltimer vises, når de er angivet for alle periodens lønsedler.</p><details class="period-amount-comparison"><summary>Se sammenligning af beløb</summary><dl><div><dt>Appens registrerede bruttoløn</dt><dd>${money(totals.grossPay)}</dd></div><div><dt>Lønsedlernes ferieberettigede løn</dt><dd>${money(recordedPay)}</dd></div><div><dt>Forskel · app minus lønsedler</dt><dd>${money((Math.round(totals.grossPay * 100) - Math.round(recordedPay * 100)) / 100)}</dd></div></dl><p class="muted small">Afvigelsen kan skyldes manglende dage eller satsfordeling.</p></details></div>` : '';
   return `<section class="card period-summary" aria-label="Sygdom og løn i den valgte periode">
     <div class="panel-head"><div><span class="surface-label">DEN VALGTE PERIODE</span><h2>Sygdom & løn samlet</h2><p>${attr(ctx, dateText(period?.start))} – ${attr(ctx, dateText(period?.end))}</p></div><div class="row-actions">${payday ? `<span class="badge">Løndag ${attr(ctx, dateText(payday))}</span>` : ''}<button type="button" class="button secondary" data-panel-action="new-payslip">Tilføj udbetaling</button><button type="button" class="button subtle" data-panel-action="import-payslips">Importér lønudbetalinger</button></div></div>
     <div class="period-summary-grid">
-      <div class="period-income"><h3>Lønberegning · timer</h3><dl>${payRows.map(([label, quantity, amount, key]) => `<div data-pay-line="${key}"><dt>${label}${key === 'baseHours' ? '<small>Inkl. grundløn for overarbejde</small>' : ''}</dt><dd><strong>${hours(quantity)} t.</strong><small>${money(amount)}</small></dd></div>`).join('')}<div class="period-hours-total"><dt>Betalte timer i alt</dt><dd><strong>${hours(totals.paidHours)} t.</strong></dd></div><div class="period-income-total"><dt>Brutto i alt</dt><dd>${money(totals.grossPay)}</dd></div></dl><p class="muted">Overtidstillæggenes timer indgår allerede i normaltimerne.</p></div>
+      <div class="period-income"><h3>Lønberegning · timer</h3><dl>${payRows.map(([label, quantity, amount, key]) => `<div data-pay-line="${key}"><dt>${label}${key === 'baseHours' ? '<small>Inkl. grundløn for overarbejde</small>' : ''}</dt><dd><strong>${hours(quantity)} t.</strong><small>${money(amount)}</small></dd></div>`).join('')}${totals.extraPay?`<div><dt>Øvrige tillæg</dt><dd>${money(totals.extraPay)}</dd></div>`:''}<div class="period-hours-total"><dt>Betalte timer i alt</dt><dd><strong>${hours(totals.paidHours)} t.</strong></dd></div><div class="period-income-total"><dt>Brutto i alt</dt><dd>${money(totals.grossPay)}</dd></div>${specialWork}</dl><p class="muted">Overtidstillæggenes timer indgår allerede i normaltimerne.</p></div>
       <div class="period-illness"><h3>Sygdom</h3><strong>${totals.sickDays} ${totals.sickDays === 1 ? 'dag' : 'dage'}</strong><p>${hours(totals.sickHours)} planlagte timer</p><p>${money(totals.sickPay)} i beregnet sygeløn</p>${sickRows.length ? `<details><summary>Se sygedagene</summary><ul>${sickRows.map(row => `<li><button type="button" class="text-button" data-panel-action="edit-entry" data-id="${attr(ctx, row.entry.id)}">${attr(ctx, dateText(row.entry.date))}</button><span>${attr(ctx, jobName(ctx, row.entry.jobId))}</span><b>${money(row.grossPay)}</b></li>`).join('')}</ul></details>` : '<p class="muted">Ingen sygedage registreret i perioden.</p>'}</div>
       <div class="period-payout"><h3>${payslips.length ? 'Netto ifølge lønsedler' : 'Forventet løn'}</h3><strong>${money(payslips.length ? paidNet : totals.grossPay)}</strong><p>${payslips.length ? 'Samlet nettobeløb på de registrerede lønsedler.' : 'Estimeret løn før skat og eget pensionsbidrag.'}</p>${payday ? `<p>Forventet løndag ${attr(ctx, dateText(payday))}.</p>` : '<p class="muted">Vælg Lønperiode og et job for at se løndatoen.</p>'}${!payslips.length ? '<p class="muted">Tilføj lønsedlens nettobeløb, når lønnen er udbetalt.</p>' : ''}${totals.rateMissing ? '<p class="text-amber">Der mangler satser. Lønoverslaget er ufuldstændigt.</p>' : ''}</div>
     </div>${comparison}${payslips.length ? `<div class="period-payments"><h3>Lønudbetalinger</h3><p class="muted small">${ctx.periodMode === 'pay' ? 'Lønsedler for den viste lønperiode.' : 'Udbetalinger med løndag i den viste måned. Vælg Lønperiode for at sammenholde samme datointerval.'} Ferieberettiget løn bruges som sammenligningsgrundlag for appens løn.</p><ul>${payslips.map(slip => `<li><div><strong>${attr(ctx, dateText(slip.payday))} · ${attr(ctx, jobName(ctx, slip.jobId))}</strong><p>${attr(ctx, dateText(slip.periodStart))} – ${attr(ctx, dateText(slip.periodEnd))}</p><p>Ferieberettiget løn ${money(slip.grossPay)} · ${slip.payday > todayISO() ? 'Til udbetaling efter skat' : 'Udbetalt efter skat'} ${money(slip.netPay)}</p>${slip.sickHours !== undefined || slip.sickPay !== undefined ? `<p>Sygdom på lønsedlen${slip.sickHours !== undefined ? ` · ${hours(slip.sickHours)} timer` : ''}${slip.sickPay !== undefined ? ` · ${money(slip.sickPay)}` : ''}</p>` : ''}${slip.notes ? `<p class="muted">${attr(ctx, slip.notes)}</p>` : ''}</div><div class="row-actions"><button type="button" class="button subtle" data-panel-action="edit-payslip" data-id="${attr(ctx, slip.id)}">Ret</button><button type="button" class="button subtle danger" data-panel-action="delete-payslip" data-id="${attr(ctx, slip.id)}">Slet</button></div></li>`).join('')}</ul></div>` : ''}<input id="payslips-file" type="file" accept="application/json,.json" hidden></section>`;
@@ -118,9 +122,8 @@ function plansOn(ctx, date) {
   return (ctx.state.plans || []).filter(plan => plan.date ? plan.date === date : date >= plan.from && date <= plan.to && (plan.weekdays || []).map(Number).includes(weekday));
 }
 
-function entryMatchesPlan(entry, plan, date) {
-  if (entry.planId && entry.planId === plan.id) return true;
-  if (entry.date !== date || entry.jobId !== plan.jobId) return false;
+function unlinkedEntryMatchesPlan(entry, plan, date) {
+  if (entry.planId || entry.date !== date || entry.jobId !== plan.jobId) return false;
   const identity = ['vehicle', 'driver'].filter(key => String(plan[key] || '').trim());
   if (!identity.length) return plan.source?.type !== 'pdf';
   return identity.every(key => String(entry[key] || '').trim().toLocaleLowerCase('da-DK') === String(plan[key]).trim().toLocaleLowerCase('da-DK'));
@@ -198,7 +201,8 @@ export function renderCalendar(ctx) {
       const date = addDays(first, index);
       const day=classifyDay(date,ctx.job||ctx.state.jobs[0]);
       const entries = byDate.get(date) || [];
-      const plans = plansOn(ctx, date).filter(plan => plan.restDay || plan.source?.type === 'calendar' || !entries.some(entry => entryMatchesPlan(entry, plan, date)));
+      const plans = plansOn(ctx, date).filter(plan => plan.restDay || plan.kind === 'unassigned' || plan.source?.type === 'calendar' ||
+        (!entryForPlan(ctx.state, plan, date) && !entries.some(entry => unlinkedEntryMatchesPlan(entry, plan, date))));
       const dailyPaydays = paydays.get(date) || [];
       const outside = date.slice(0, 7) !== monthISO.slice(0, 7);
       const weekLabel = `Uge ${day.week} i ${day.weekYear}`;
@@ -573,7 +577,7 @@ function editJob(ctx, id) {
     ${field(ctx, '5-dages uge · timer fredag', 'fridayHours', job.fridayHours ?? 7, { type: 'number', min: 0.01, max: 24, step: 0.01 })}
     <p class="muted field-hint full">Dagsnormerne bruges, når en arbejdsdag registreres med 5-dages uge. 7,5 timer mandag–torsdag og 7 timer fredag giver 37 timer om ugen.</p>
     ${selectField(ctx, 'Overarbejdssats på ugentlig fridag', 'restDayOvertimeRule', job.restDayOvertimeRule || 'review', Object.entries(restDayOvertimeRules), true)}
-    <p class="muted field-hint full">Alt arbejde på en ugentlig fridag tæller som overarbejde. Vælg satsfordelingen efter jeres lokale aftale. Søn- og helligdage behandles med sats 2.</p>
+    <p class="muted field-hint full">Alt arbejde på en ugentlig fridag tæller som overarbejde. Vælg satsfordelingen efter jeres lokale aftale. Ved automatisk ATL-fordeling får arbejde på søn- og helligdage sats 2. Ved manuel fordeling skal du selv kontrollere tillægget.</p>
     ${selectField(ctx, 'Lønperiode', 'periodType', job.periodType, [['month', 'Kalendermåned'], ['14days', '14 dage']])}${field(ctx, 'Første dag i en 14-dages periode', 'periodAnchor', job.periodAnchor, { type: 'date', hint: 'Påkrævet ved 14-dages lønperiode.' })}${field(ctx, 'Løndag i måneden', 'payday', job.payday, { type: 'number', required: true, min: 1, max: 31, step: 1, hint: 'Bruges ved månedsløn. 31 betyder sidste dag i korte måneder.' })}${field(ctx, 'Dage fra periodens slutning til løndag', 'paydayOffset', job.paydayOffset, { type: 'number', required: true, min: 0, max: 60, step: 1, hint: 'Bruges ved 14-dages lønperiode.' })}
     <div class="full form-section-title"><h3>Pension, opsparing & fravær</h3></div>
     ${field(ctx, 'Pension · eget bidrag %', 'pensionEmployee', job.pensionEmployee, { type: 'number', min: 0, max: 100, step: 0.01 })}${field(ctx, 'Pension · arbejdsgiver %', 'pensionEmployer', job.pensionEmployer, { type: 'number', min: 0, max: 100, step: 0.01 })}

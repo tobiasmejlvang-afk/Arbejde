@@ -5,29 +5,42 @@ import {formatTimerElapsed,stopTimer,timerEntryPreset} from './timer-domain.js';
 const kindLabels={work:'Arbejdsdag',off:'Fridag',holiday:'Ferie',freeHoliday:'Feriefridag',sick:'Sygdom',absence:'Fravær',unknown:'Uafklaret',unassigned:'Ingen bemanding'};
 const normalized=v=>String(v||'').trim().toLocaleLowerCase('da-DK');
 const vehicleLabel=v=>/^\d+$/.test(v||'')?`Vogn ${v}`:v||'Vogn ikke valgt';
+function occursOn(plan,date){
+  return plan.date?plan.date===date:date>=plan.from&&date<=plan.to&&plan.weekdays?.includes(classifyDay(date).weekday);
+}
 export function plansForDate(state,date=todayISO(),{personal=true}={}){
-  const weekday=new Date(`${date}T12:00:00Z`).getUTCDay()||7;
   const driver=state.settings.defaultDriver||'',vehicle=state.settings.defaultVehicle||'';
-  return state.plans.filter(p=>p.date?p.date===date:date>=p.from&&date<=p.to&&(p.weekdays||[]).includes(weekday)).filter(p=>{
+  return state.plans.filter(p=>occursOn(p,date)).filter(p=>{
     if(!personal||!['pdf','calendar'].includes(p.source?.type))return true;
     if(driver){const match=matchSchedulePerson({person:p.driver||'',people:[p.driver,...(p.people||[])].filter(Boolean)},driver);return match.match&&!match.needsReview;}
     if(vehicle)return normalized(p.vehicle)===normalized(vehicle);
     return true;
   }).sort((a,b)=>(a.start||'99:99').localeCompare(b.start||'99:99')||String(a.vehicle).localeCompare(String(b.vehicle),'da',{numeric:true}));
 }
-export function entryForPlan(state,plan,date){
-  const linked=state.entries.find(entry=>entry.planId===plan.id&&entry.date===date);
-  if(linked)return linked;
-  if(plan.source?.type!=='calendar'||(plan.kind||'work')!=='work'||!normalized(plan.vehicle))return null;
+export function entriesForPlan(state,plan,date){
+  if(!occursOn(plan,date))return [];
+  const job=state.jobs.find(j=>j.id===plan.jobId);
+  const linked=state.entries.filter(entry=>{
+    if(!entry.planId||entry.planId!==plan.id||entry.jobId!==plan.jobId)return false;
+    // A repeated plan can cover both dates. Use the same occurrence as
+    // prepareBatch, falling back to a plan that only covers the actual start.
+    const normal=workDate(entry,job);
+    return (occursOn(plan,normal)?normal:entry.date)===date;
+  });
+  if(linked.length)return linked;
+  if(plan.source?.type!=='calendar'||(plan.kind||'work')!=='work'||!normalized(plan.vehicle))return [];
   const related=plansForDate(state,date,{personal:false}).filter(other=>other.jobId===plan.jobId&&
     (other.kind||'work')==='work'&&(!normalized(other.vehicle)||normalized(other.vehicle)===normalized(plan.vehicle)));
-  if(related.length!==1||related[0].id!==plan.id)return null;
+  if(related.length!==1||related[0].id!==plan.id)return [];
   const matching=state.entries.filter(entry=>{
     if(entry.planId||entry.type!=='work'||entry.jobId!==plan.jobId||entry.date!==date||normalized(entry.vehicle)!==normalized(plan.vehicle))return false;
     const names=[entry.driver,...String(entry.colleague||'').split(',')].filter(name=>normalized(name));
     return !names.length||names.some(name=>normalized(name)===normalized(plan.driver));
   });
-  return matching.length===1?matching[0]:null;
+  return matching.length===1?matching:[];
+}
+export function entryForPlan(state,plan,date){
+  return entriesForPlan(state,plan,date)[0]??null;
 }
 export function plannedRestDay(state,jobId,date=todayISO()){
   return plansForDate(state,date).some(plan=>plan.jobId===jobId&&plan.kind==='off'&&plan.restDay===true);

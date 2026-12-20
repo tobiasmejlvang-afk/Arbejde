@@ -1,7 +1,7 @@
-import {plansForDate,entryForPlan} from './daily-tools.js';
-import {addDays,weekStart,calculateAll,validateEntry,summarize,todayISO,defaultJob,interval,clockChange} from './domain.js';
+import {plansForDate,entriesForPlan} from './daily-tools.js';
+import {addDays,weekStart,calculateAll,validateEntry,summarize,todayISO,defaultJob,interval,clockChange,workDate} from './domain.js';
 import {classifyDay} from './calendar.js';
-import {checkFields,accounts,payCalendar} from './payroll.js';
+import {checkFields,accounts,payCalendar,effectiveJob} from './payroll.js';
 
 const round=n=>Math.round(n*100)/100;
 const minutes=s=>Number(s.slice(0,2))*60+Number(s.slice(3));
@@ -95,16 +95,17 @@ export function planForecast(state,job,from,to){
   const personal={...state,settings:state.settings||{},entries};
   // Earlier planned shifts consume normal days, even outside the selected report.
   for(let d=weekStart(from);d<=to;d=addDays(d,1)){
-    const day=classifyDay(d,job);
+    const day=classifyDay(d,job),profile=effectiveJob(job,d);
     const plans=plansForDate(personal,d).filter(p=>p.jobId===job.id&&(!p.kind||p.kind==='work'));
     for(const plan of plans){
-      if(!(plan.date?plan.date===d:within(d,plan.from,plan.to)&&plan.weekdays.includes(day.weekday)))continue;
-      const linked=entryForPlan(personal,plan,d);
-      const actual=linked?[linked]:[];
-      const uncertain=!linked&&entries.some(e=>e.date===d&&!e.planId);
-      const item={date:d,day,plan,actual,scheme:plan.scheme||job.scheme};
+      const actual=entriesForPlan(personal,plan,d);
+      const uncertain=!actual.length&&entries.some(e=>!e.planId&&(e.date===d||workDate(e,job)===d));
+      const item={date:d,day,plan,actual,scheme:plan.scheme||profile.scheme};
       if(d>=from)items.push(item);
-      if(!isClock(plan.start)||!isClock(plan.end)){item.problem='Tider mangler';continue;}
+      if(!isClock(plan.start)||!isClock(plan.end)){
+        if(!actual.length)item.problem='Tider mangler';
+        continue;
+      }
       item.plannedMinutes=(minutes(plan.end)-minutes(plan.start)+1440)%1440-(plan.breakMinutes||0);
       let dstMinutes;
       try{dstMinutes=forecastAdjustment({...plan,date:d,type:'work'});}
@@ -112,7 +113,11 @@ export function planForecast(state,job,from,to){
       item.plannedMinutes+=dstMinutes;
       if(uncertain){item.problem='Registrering samme dag uden entydig plantilknytning.';continue;}
       if(actual.length)continue;
-      const e=sample(job,d,{dstMinutes,id:'forecast-'+plan.id+'-'+d,scheme:item.scheme,start:plan.start,end:plan.end,breakMinutes:plan.breakMinutes||0});
+      // Opening a timed ATL plan preselects its agreed hours. Separate plans
+      // for one workday cannot each define a different normal interval.
+      const fixed=profile.overtimeRule==='atlFixed'&&plans.length===1;
+      const e=sample(job,d,{dstMinutes,id:'forecast-'+plan.id+'-'+d,scheme:item.scheme,start:plan.start,end:plan.end,breakMinutes:plan.breakMinutes||0,
+        ...(fixed?{overtimeBasis:'fixedSchedule',normalDate:d,normalStart:plan.start,normalEnd:plan.end}:{})});
       const errors=validateEntry(e,working);
       if(errors.length){item.problem=errors[0];continue;}
       working.entries.push(e);item.id=e.id;
@@ -159,7 +164,8 @@ export function advice(rows,job,plans,slips,today=todayISO(),allRows=rows){
   for(const p of plans){
     if(p.problem)add(p.date,p.problem);
     else if(!p.actual.length&&p.date<today)add(p.date,'Planlagt vagt uden registrering.');
-    else if(p.actual.length&&(Math.abs(p.plannedMinutes-p.workedMinutes)>0.01||p.actual.some(e=>e.scheme!==p.scheme||e.start!==p.plan.start)))add(p.date,'Plan og registrering har forskellig arbejdstid eller ordning.',p.actual[0].id);
+    else if(p.actual.length&&(p.actual.some(e=>e.scheme!==p.scheme)||
+      p.plannedMinutes!=null&&(Math.abs(p.plannedMinutes-p.workedMinutes)>0.01||p.actual[0].start!==p.plan.start)))add(p.date,'Plan og registrering har forskellig arbejdstid eller ordning.',p.actual[0].id);
   }
   for(const slip of slips)if(slip.manual||slip.lines.some(l=>l.delta))add(slip.slip.periodStart,slip.manual?'Overlappende lønsedler kræver manuel afstemning.':'Kontrollér afvigelsen på lønsedlen.');
   for(const event of payCalendar(job,today))if(event.notify||!event.event.approved)add(event.event.from,event.event.name+(event.event.approved?' · satsændring':' · afventer godkendelse'));

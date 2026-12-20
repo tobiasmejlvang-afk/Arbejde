@@ -1,5 +1,14 @@
 # Ændringslog
 
+## 3.5.4 · 20. december 2026
+
+- Lønoverblikket viser timer, løn og timetillæg for arbejde på søn- og helligdage som en del af brutto. Forhåndsvisning, forklaring og simulator bruger de samme intervaller.
+- Ældre ATL-vagter får nu også automatisk søn- og helligdagssats for relevante minutter efter midnat. Manuelle valg bevares og afvigelser markeres.
+- En juleaftens- eller nytårsaftensvagt helt uden almindelig arbejdstid får ikke længere en ekstra akkordgaranti. En nattevagt flytter ikke automatisk næste dags grænse til den foregående aftens faktiske start.
+- Reglen **Højeste** sammenligner fulde beløb ved en arbejdsfri helligdag. Der advares ved arbejde på samme kalenderdag, ved manglende satser og ved styktillæg, der kun dækker en del af vagten.
+- Registrerede vagter kobles til den rigtige plan ved skift af dato og gentagelser. Prognosen tæller delvagter sammen og undlader en ny advarsel om manglende plantider, når vagten allerede er registreret.
+- Dataskemaet er fortsat 353. Der kræves ingen omskrivning af tidligere sikkerhedskopier.
+
 ## 3.5.3 · 15. december 2026
 
 ### Rettede fejl
