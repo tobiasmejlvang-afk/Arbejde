@@ -1,8 +1,14 @@
-# Arbejde · Tid & Løn 3.5.4
+# Arbejde · Tid & Løn 3.5.5
+
+## Årsskifte og lønkontrol
+
+En regulering i kroner kræver en kendt grundløn. Hvis lønkalenderen viser **Grundløn mangler**, skal du kontrollere grundlønnen før stigningen og den dato, den gjaldt fra. En allerede reguleret sats kan ellers blive forhøjet igen. Ved en ubetalt nattepause kan du angive pausetidspunktet, så beløbet fordeles på de rigtige dage.
+
+Opdatér i den eksisterende installation, når timeren er afsluttet og kladder er gemt. Luk andre appvinduer. Skema 353 og datanøglerne er uændrede. Undlad at rydde webstedsdata.
 
 ## Julekørsel og lønkontrol
 
-I **Løn → Lønperiode** viser **Heraf søn- og helligdage** den del af bruttolønnen, du har tjent på disse dage. Du kan se timer, minutter og tillæg samlet og følge de enkelte tidsrum i lønforklaringen. Den 24. og 31. december har særlige ATL-regler. Se [lønreglerne](PAYROLL-RULES.md) og [ændringer i 3.5.4](CHANGELOG.md).
+I **Løn → Lønperiode** viser **Heraf søn- og helligdage** den del af bruttolønnen, du har tjent på disse dage. Du kan se timer, minutter og tillæg samlet og følge de enkelte tidsrum i lønforklaringen. Den 24. og 31. december har særlige ATL-regler. Se [lønreglerne](PAYROLL-RULES.md) og [ændringer i 3.5.5](CHANGELOG.md).
 
 Du kan køre denne version lokalt med Node.js 22.13 eller nyere. Start `npm start` i mappen med `package.json`, og åbn [den lokale app](http://127.0.0.1:4173/). Den lokale adresse har sit eget browserlager. Tag en sikkerhedskopi af eventuelle eksisterende data før import.
 

@@ -91,7 +91,7 @@ function calendarPage(ctx){
 function calendarLines(events){
   return events.map(r=>`<div class="pay-event"><span class="surface-label">${r.event.approved?'GODKENDT':'FORSLAG'} · ${esc(r.event.from)}${r.event.to?' – '+esc(r.event.to):''}</span>
     <h3>${esc(r.event.name)} · ${r.days>0?'om '+r.days+' dage':r.days===0?'i dag':r.event.to&&r.event.to<todayISO()?'udløbet':r.event.approved?'trådt i kraft':'ikke aktiv'}</h3>
-    ${r.lines.map(l=>pair(amounts[l.field]||settings[l.field]||l.field,typeof l.next==='number'?`${hours(l.old)} → ${hours(l.next)} · ${hours(l.diff)}${l.percent!=null?' ('+hours(l.percent)+' %)':''}`:String(l.next))).join('')}
+    ${r.lines.map(l=>pair(amounts[l.field]||settings[l.field]||l.field,l.missingBase?'Grundløn mangler. Angiv den før reguleringen.':typeof l.next==='number'?`${hours(l.old)} → ${hours(l.next)} · ${hours(l.diff)}${l.percent!=null?' ('+hours(l.percent)+' %)':''}`:String(l.next))).join('')}
     ${r.week?`<div class="pay-grid">${['Uge','14 dage','Måned','År'].map((l,i)=>pair(l,money([r.week,r.fortnight,r.month,r.year][i]))).join('')}</div>`:''}
     <small>${esc(r.event.source)} · ${esc(status[r.event.status])}</small></div>`).join('')||message('Ingen reguleringer endnu. Kun godkendte ændringer påvirker beregningen.');
 }
@@ -330,7 +330,7 @@ function qualityLab(ctx){
   const tests=selfTest(),checked=validateState(ctx.state);
   const mismatch=ctx.calcs.filter(r=>Math.abs(r.basePay+r.overtimePay+r.extraPay-r.grossPay)>0.005);
   ctx.modal('Quality Lab',`<p class="muted">Lokal kontrol med fiktive vagter. Se ændringer og test i CHANGELOG.md.</p>
-    ${pair('App / motor','3.5.4 / '+ENGINE)}${pair('Cache',ctx.cacheVersion||'Ingen aktiv version')}
+    ${pair('App / motor','3.5.5 / '+ENGINE)}${pair('Cache',ctx.cacheVersion||'Ingen aktiv version')}
     ${pair('Migrering',ctx.migrationStatus)}${pair('Synkronisering',ctx.syncStatus)}
     ${pair('Validering',checked.ok?'Godkendt':checked.errors.join(' '))}
     ${pair('Afvigelser i bruttoløn',mismatch.length)}${pair('Registreringer til kontrol',ctx.calcs.filter(r=>r.rateMissing||r.overtimeWarnings.length).length)}

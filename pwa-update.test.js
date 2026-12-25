@@ -51,7 +51,7 @@ test('the waiting version never takes over a second window or obeys a message ou
   const one=worker([here,{id:'b',url:'https://example.test/elsewhere/'}]);
   assert.equal(await one.message('APPLY_UPDATE',{id:'a',url:'https://example.test/other/'}),undefined);
   assert.equal(await one.message('APPLY_UPDATE',{...here,id:'old'}),'other-window');
-  assert.equal(await one.message('CACHE_VERSION'),'arbejde-/Arbejde/-v3.5.4');
+  assert.equal(await one.message('CACHE_VERSION'),'arbejde-/Arbejde/-v3.5.5');
   assert.equal(one.skips,0);
   assert.equal(await one.message('APPLY_UPDATE'),'activating');
   assert.equal(one.skips,1);
