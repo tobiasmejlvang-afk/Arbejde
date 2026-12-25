@@ -1,5 +1,5 @@
 import {isSundayOrHoliday,classifyDay} from './calendar.js';
-import {effectiveJob,payment,classifySegments,validatePayroll,checkFields} from './payroll.js';
+import {effectiveJob,payment,classifySegments,validatePayroll,checkFields,rateKeys} from './payroll.js';
 import {validateDirectory} from './directory-domain.js';
 import {validateWasteCentres} from './waste-centres.js';
 
@@ -364,6 +364,14 @@ export function calculateAll(state) {
       const knownManualQuantity = (override || legacy || restAllocation && restRule === 'tier2') && (restDay || extraDay || (legacy && !overtime));
       if (atl && !hasSchedule && !fullyClassified && !knownManualQuantity) warnings.push('Normale start- og sluttider mangler. Overarbejdet kan kræve manuel kontrol.');
       if (timed?.pauseUncertain) warnings.push('Pausens placering er ukendt. Pausen er trukket fra de højeste satser først.');
+      // A single overtime tier can span two different wages or holiday subtotals.
+      // Check the original interval, even if the provisional break erased one side.
+      if (!timed?.pauseUncertain && entry.breakMinutes>0 && !entry.paidBreak && !entry.breakStart && !entry.breaks?.length && entry.end<entry.start && entry.end!=='00:00') {
+        const next=addDays(entry.date,1), contract=jobs.get(first.jobId);
+        const left=effectiveJob(contract,entry.date), right=effectiveJob(contract,next);
+        if (isSundayOrHoliday(entry.date)!==isSundayOrHoliday(next) || rateKeys.some(k=>left[k]!==right[k]))
+          warnings.push('Pausens placering omkring midnat er ukendt. Angiv tidspunktet for at kontrollere løn og helligdagstimer.');
+      }
       if (timed?.precisionUncertain) warnings.push('Timemaps nettotid afviger fra klokkeslættene. Forskellen er trukket fra sidst på vagten; kontrollér fordelingen ved faste mødetider.');
       if (!override && restAllocation && !fullyClassified && restRule === 'review') warnings.push('Alle timer er overarbejde på fridagen. Vælg satsfordelingen på jobbet, eller angiv minutter på sats 2 efter jeres aftale.');
       if (!override && timed && !(restAllocation && restRule === 'tier2') && positiveRemainder(overtime - timed.buckets.tier1 - timed.buckets.tier2)) {

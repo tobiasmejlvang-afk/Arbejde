@@ -1,4 +1,4 @@
-# Lønregler · motor 3.5.4
+# Lønregler · motor 3.5.5
 
 ## Beslutningsrækkefølge
 
@@ -46,3 +46,10 @@ Frivalg og ferie kan have hvert sit grundlag. Egen og arbejdsgivers pension, SH 
 Lønkontrol sammenligner hele optjeningsperioder for ét job. Den bruger normale betalte timer inklusive overtidens grundtimer og viser sygelønnede timer særskilt. Overlappende lønsedler kræver manuel afstemning. Bruttokorrektioner i kontrol påvirker ikke arbejdstimer eller beregnet bruttoløn i oversigten. Faktisk udbetalt netto står separat. Der foretages ingen skatteberegning.
 
 Kilder, paragraffer og satser for den generelle aftale fremgår af [ATL og renovation](ATL-2027-2028.md). Individuel dokumentation, underskrevne bilag, lønsedler og personlige planer hører ikke hjemme i et offentligt repository.
+
+## Årsskiftet i 3.5.5
+
+- En positiv stigning i kroner kan først lægges til en kendt grundløn. En gyldig tidligere absolut sats kan give det nødvendige grundlag. Forslag ændrer ingen registreringer. Manglende grundlag vises i kalenderen uden fremskrivning.
+- En uplaceret ubetalt pause over midnat udløser kontrol ved ændret søn- eller helligdagsstatus eller ændrede profilfelter. Det foreløbige beløb bevares, også ved manuel fordeling. Et ændret profilfelt kan være irrelevant for vagten. En isoleret ændring af en tidsbestemt tillægsregel er ikke dækket af den nye kontrol.
+- Kun en gyldig dato med firecifret år og tocifret måned og dag i formen YYYY-MM-DD optages i kalenderens cache. ISO-uge 53 slutter søndag 3. januar 2027. Jobbets anker og rapportering efter faktisk startdato er uændret.
+- Forskudt tid kræver individuel kontrol. Skabeloner med `when: 'all'` rammer også weekendtimer. Kontrollér ugedage, varsling og overlap med overtid før aktivering. Ingen nye tillæg aktiveres af opdateringen.

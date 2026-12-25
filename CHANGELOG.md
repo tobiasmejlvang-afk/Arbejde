@@ -1,5 +1,12 @@
 # Ændringslog
 
+## 3.5.5 · 25. december 2026
+
+- En stigning på 4,50 kr. uden kendt grundløn blev vist som timeløn. Lønkalenderen viser nu, at grundlønnen mangler, og udelader prognosen.
+- En ubetalt pause uden klokkeslæt markeres til kontrol, hvis der er skift i søn- eller helligdagsstatus eller lønprofil over midnat, også ved samme overtidssats.
+- Kalenderen afviser ugyldige datoer, forkortede datoer og tidsstempler.
+- Ny offlinecache til 3.5.5. Skema 353, lagernøgler, billeder, timer, arbejdsplaner, satser og registreringer bevares.
+
 ## 3.5.4 · 20. december 2026
 
 - Lønoverblikket viser timer, løn og timetillæg for arbejde på søn- og helligdage som en del af brutto. Forhåndsvisning, forklaring og simulator bruger de samme intervaller.

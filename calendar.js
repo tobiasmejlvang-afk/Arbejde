@@ -29,8 +29,11 @@ function calendarDay(date) {
     kind:official?'official':mark?'mark':weekday>=6?'weekend':'weekday'};
 }
 export function classifyDay(date,job) {
-  if(typeof date!=='string'||!Number.isFinite(Date.parse(date))) return {label:'Vælg dato',week:'',kind:'unknown'};
   if(!memo.has(date)){
+    // Parse only canonical dates. Date.parse alone normalizes 2027-02-29 to March.
+    const ms=typeof date==='string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(date+'T00:00Z') : NaN;
+    if(!Number.isFinite(ms)||new Date(ms).toISOString().slice(0,10)!==date)
+      return {label:'Vælg dato',week:'',kind:'unknown'};
     if(memo.size>=4000) memo.clear();
     memo.set(date,Object.freeze(calendarDay(date)));
   }

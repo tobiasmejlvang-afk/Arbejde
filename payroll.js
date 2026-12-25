@@ -1,6 +1,6 @@
 import {classifyDay,isSundayOrHoliday} from './calendar.js';
 
-export const ENGINE='3.5.4';
+export const ENGINE='3.5.5';
 export const amounts={hourlyRate:'Grundløn',overtimeRate:'Overarbejde 1',overtimeRate2:'Overarbejde 2',
   choicePercent:'Frivalg %',holidayPercent:'Ferie %',pensionEmployee:'Egen pension %',pensionEmployer:'Arbejdsgiverpension %',
   shPercent:'SH %',otherPercent:'Øvrig opsparing %',sickPayPercent:'Sygeløn %'};
@@ -142,6 +142,9 @@ export function effectiveJob(job,date){
   const applied=(p.events||[]).filter(r=>active(r,date)).sort((a,b)=>a.from.localeCompare(b.from));
   for(const e of applied)for(const {field,op,value} of e.changes){
     const old=out[field]||0;
+    // Zero denotes an unknown hourly wage. A raise cannot establish that wage.
+    // Keep saved events intact so a documented base or earlier 'set' can unlock it.
+    if(field==='hourlyRate'&&op==='add'&&value>0&&!old)continue;
     out[field]=op==='set'?value:money(op==='add'?old+value:old*(1+value/100));
   }
   out.applied=applied;
@@ -153,8 +156,10 @@ export function payCalendar(job,today,hours=37){
     const days=(Date.parse(event.from)-Date.parse(today))/86400000;
     const before=effectiveJob(job,new Date(Date.parse(event.from)-86400000).toISOString().slice(0,10));
     const after=effectiveJob({...job,payroll:{...p,events:p.events.map(e=>e===event?{...e,approved:true}:e)}},event.from);
-    const lines=event.changes.map(({field})=>{
+    const lines=event.changes.map(({field,op,value})=>{
       const old=before[field]??0,next=after[field]??0,diff=money(next-old);
+      if(field==='hourlyRate'&&op==='add'&&value>0&&!next)
+        return {field,old,next,diff:0,percent:null,missingBase:true};
       return {field,old,next,diff,percent:old?money(diff/old*100):null};
     });
     const rise=lines.find(l=>l.field==='hourlyRate')?.diff||0;
