@@ -1,3 +1,4 @@
+import {focusIssue,compareDraft,showComparison} from './review-editor.js';
 import {classifyDay} from './calendar.js';
 import {uid,todayISO,addDays,paydaysBetween,payPeriod,validateState,summarize,calculateAll,hours,durationText,money,dateLabel,defaultJob} from './domain.js';
 import {ENGINE,amounts,accounts,checkFields,conditions,formats,bases,payCalendar,atl2027,suggestedSavings,effectiveJob} from './payroll.js';
@@ -100,9 +101,9 @@ function specialWork(r){
   return pair('Heraf søn- og helligdage · '+durationText(r.sundayHolidayHours),
     r.rateMissing?'Kontrollér satser':money(r.sundayHolidayPay)+' inkl. '+money(r.sundayHolidaySupplementPay)+' i timetillæg');
 }
-function explanation(r){
+export function explanation(r,show=false){
   const e=r.entry,j=r.job;
-  return `<details class="pay-detail"><summary><span>${esc(labelDate(e.date))} · ${esc(r.classification.label)}<small>${esc(e.start?e.start+'–'+e.end:e.type)} · ${timeText(r.actualHours)} arbejdet</small></span><b>${money(r.grossPay)}</b></summary>
+  return `<details class="pay-detail"${show===true?' open':''}><summary><span>${esc(labelDate(e.date))} · ${esc(r.classification.label)}<small>${esc(e.start?e.start+'–'+e.end:e.type)} · ${timeText(r.actualHours)} arbejdet</small></span><b>${money(r.grossPay)}</b></summary>
    <div class="pay-grid">${pair('Normal arbejdsdato',r.normalDate)}${pair('Ordning',(j.weekDays||e.scheme||j.scheme)+' dage') }${pair('Normaldag i ugen',r.extraDay?'Ekstra / fri':r.dayIndex||'—')}
     ${pair('Pause',(e.breakMinutes||0)+' min. '+(e.paidBreak?'betalt':'ubetalt'))}${pair('Garanti ud over arbejdstid',timeText(r.guaranteeHours))}
     ${pair('Minimum ud over arbejdstid',timeText(r.minimumHours))}${pair('Betalt én gang',timeText(r.paidHours))}
@@ -114,7 +115,7 @@ function explanation(r){
     ${r.detail.map(x=>pair(x.name+' · '+x.source,money(x.amount))).join('')}
     <div class="pay-grid">${Object.entries(accounts).map(([k,name])=>pair(name,money(r[k]))).join('')}</div>
     ${r.rateMissing?message('Kontrollér manglende satser'):''}${r.overtimeWarnings.map(message).join('')}
-    <button class="button secondary" data-edit="${esc(e.id)}">Ret registrering</button></details>`;
+    ${show===true?'':`<button class="button secondary" data-edit="${esc(e.id)}">Ret registrering</button>`}</details>`;
 }
 function controlPage(ctx){
   const slips=slipsFor(ctx),sum=summarize(jobRows(ctx));
@@ -192,7 +193,13 @@ function assistantPage(ctx){
 export function payAlerts(ctx){
   const today=todayISO();
   const msgs=ctx.state.jobs.flatMap(job=>payCalendar(job,today).filter(e=>e.notify).map(e=>job.name+' · '+e.event.name+' · '+(e.days?'om '+e.days+' dage':'i dag')+(e.event.approved?'':' · kræver godkendelse')));
-  if(ctx.job&&ctx.job.payroll?.automation!=='manual'){
+  if(ctx.reviewReport?.ok&&ctx.view==='loen'&&ctx.job&&ctx.job.payroll?.automation!=='manual'){
+    const ids=new Set(jobRows(ctx).map(row=>row.entry.id));
+    const issues=ctx.reviewReport.issues.filter(i=>ids.has(i.entryId)&&['open','seen'].includes(i.status));
+    const n=new Set(issues.map(i=>i.entryId)).size;
+    if(n)msgs.push(n+(n===1?' registrering':' registreringer')+' kræver kontrol i perioden.');
+    if(ctx.job.payroll?.automation==='auto')for(const i of issues.slice(0,3))msgs.push(i.date+' · '+i.title);
+  }else if(!ctx.reviewReport&&ctx.job&&ctx.job.payroll?.automation!=='manual'){
     const issues=jobRows(ctx).filter(r=>r.rateMissing||r.overtimeWarnings.length);
     if(issues.length)msgs.push(issues.length+' registreringer kræver kontrol af løn eller satser.');
     if(ctx.job.payroll?.automation==='auto')for(const r of issues.slice(0,3))msgs.push(r.entry.date+' · '+(r.rateMissing?'Sats mangler':r.overtimeWarnings[0]));
@@ -214,7 +221,7 @@ function saveProfile(ctx,p){
   if(!result.ok)throw Error(result.errors[0]);
   ctx.state.jobs=jobs;
   try{if(ctx.save()===false)throw Error('Ændringen kunne ikke gemmes.');}
-  catch(error){ctx.state.jobs=prior;ctx.render();throw error;}
+  catch(error){ctx.state.jobs=prior;(ctx.rollbackDraft||ctx.render)();throw error;}
   ctx.toast('Lønoplysningerne er gemt.');
   return true;
 }
@@ -233,7 +240,7 @@ function newItem(ctx,kind,preset={}){
     check('guaranteed','Individuel ordning har akkordgaranti',now.guaranteed)+check('shIncluded','SH er indeholdt i frivalgsprocenten',now.shIncluded)+
     ['choiceBase','holidayBase','employeeBase','employerBase','shBase','otherBase'].map(k=>select(k,settings[k],['choiceBase','holidayBase'].includes(k)?baseNames:bases,now[k]||(['employeeBase','employerBase'].includes(k)?now.pensionBase:'gross'))).join('');
   const event=preset.changes?`<div class="full">${preset.changes.map(c=>pair(amounts[c.field],describe(c))).join('')}</div>`:
-    select('field','Lønart',amounts,'hourlyRate')+select('op','Ændring',{set:'Ny sats eller procent',add:'Fast ændring / procentpoint',percent:'Relativ ændring i %'},'set')+num('value','Beløb eller procent','',-100000,100000,0.01,'required');
+    select('field','Lønart',amounts,preset.issue?.field||'hourlyRate')+select('op','Ændring',{set:'Ny sats eller procent',add:'Fast ændring / procentpoint',percent:'Relativ ændring i %'},'set')+num('value','Beløb eller procent','',-100000,100000,0.01,'required');
   const rule=select('when','Gælder ved',conditions,preset.when||'sunday')+select('type','Betalingsform',formats,preset.type||'hour')+
     num('value','Beløb, faktor, procent eller timer',preset.value??0)+select('basis','Grundlag for procent og faktor',{base:'Grundløn',paid:'Løn inkl. overtid'},'base')+
     input('start','Fra kl. · valgfri',preset.start,'time')+input('end','Til kl. · valgfri',preset.end,'time')+
@@ -247,7 +254,7 @@ function newItem(ctx,kind,preset={}){
   const dated=!['day','ledger'].includes(kind);
   const html=common+(dated?fields():input('date','Dato',todayISO(),'date','required'))+
     ({profile,event,rule,day,ledger})[kind]+(dated?approval():check('approved','Jeg godkender posteringen for jobbet.')+check('retro','Jeg godkender ændring af historiske datoer.'));
-  ctx.modal(title,`<p>${esc(job.name)} · ${esc(preset.note||'Alle ændringer kræver dit valg.')}</p><div class="form-grid">${html}</div>`,data=>{
+  ctx.modal(title,`<p>${esc(job.name)} · ${esc(preset.note||'Alle ændringer kræver dit valg.')}</p><div class="form-grid">${html}</div>${preset.issue?'<div data-review-preview aria-live="polite"></div>':''}`,data=>{
     const v=k=>String(data.get(k)??'').trim();
     const r={id:uid(),name:v('name'),source:v('source'),approved:data.has('approved')};
     if(dated){
@@ -291,6 +298,21 @@ function newItem(ctx,kind,preset={}){
   },{submitLabel:'Gem på jobbet'});
   const form=document.querySelector('#modal-form');
   for(const field of ['from','scope','status'])if(preset[field])form.elements[field].value=preset[field];
+  if(preset.issue){
+    const target=form.querySelector('[data-review-preview]');
+    focusIssue(form,{...preset.issue,field:'value'});
+    form.addEventListener('input',()=>{
+      const data=new FormData(form);
+      if(!data.get('value')||!data.get('from')){target.textContent='Angiv dato og værdi for at se konsekvensen ved godkendelse.';return;}
+      const draft={id:'review-draft',name:'Forslag',approved:true,from:data.get('from'),to:data.get('to'),
+        changes:[{field:data.get('field'),op:data.get('op'),value:Number(data.get('value'))}]};
+      const next={...job,payroll:{...p,events:[...(p.events||[]),draft]}};
+      try{
+        showComparison(form,compareDraft(ctx.state,ctx.calcs,{job:next,entryId:preset.issue.entryId}),esc);
+        target.insertAdjacentHTML('afterbegin','<strong>Konsekvens ved godkendelse</strong>');
+      }catch{target.textContent='Kontrollér dato og sats. Konsekvensen kunne ikke beregnes.';}
+    });
+  }
 }
 
 function atlModal(ctx){
@@ -330,7 +352,7 @@ function qualityLab(ctx){
   const tests=selfTest(),checked=validateState(ctx.state);
   const mismatch=ctx.calcs.filter(r=>Math.abs(r.basePay+r.overtimePay+r.extraPay-r.grossPay)>0.005);
   ctx.modal('Quality Lab',`<p class="muted">Lokal kontrol med fiktive vagter. Se ændringer og test i CHANGELOG.md.</p>
-    ${pair('App / motor','3.5.5 / '+ENGINE)}${pair('Cache',ctx.cacheVersion||'Ingen aktiv version')}
+    ${pair('App / motor','3.5.6 / '+ENGINE)}${pair('Cache',ctx.cacheVersion||'Ingen aktiv version')}
     ${pair('Migrering',ctx.migrationStatus)}${pair('Synkronisering',ctx.syncStatus)}
     ${pair('Validering',checked.ok?'Godkendt':checked.errors.join(' '))}
     ${pair('Afvigelser i bruttoløn',mismatch.length)}${pair('Registreringer til kontrol',ctx.calcs.filter(r=>r.rateMissing||r.overtimeWarnings.length).length)}
@@ -347,6 +369,9 @@ function qualityLab(ctx){
 function exportJson(data,name){
   const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
   const link=document.createElement('a');link.download=name+'-'+todayISO()+'.json';link.href=url;link.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+export function openReviewRules(ctx,issue){
+  newItem(ctx,'event',{issue,note:'Kontrollér SH-opsparing og frivalg for den berørte dato. Et forslag er inaktivt, indtil du godkender det.'});
 }
 export function bindPayroll(ctx){
   const go=tab=>{page=tab;if(ctx.view!=='loen')ctx.navigate('loen');else ctx.render();};

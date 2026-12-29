@@ -1,10 +1,18 @@
-# Arbejde · Tid & Løn 3.5.3
+# Arbejde · Tid & Løn 3.5.6
+
+## Når en vagt kræver kontrol
+
+Vælg en dato i banneret på Overblik. **Vis beregning** viser, hvad lønnen bygger på. Brug **Ret fordeling** eller den viste rettelse, se forskellen før og efter, og vælg **Gem**. Annullering kasserer kladden.
+
+**Godkend** kvitterer for præcis den viste afvigelse. Skriv eventuelt en bemærkning, og bekræft. Lønnen ændres kun ved en egentlig rettelse. Kritiske fejl kan markeres **Set** og kræver stadig en rettelse.
+
+**Gennemgå senere** lader dig vælge frist. Tryk på skyderikonet og **Udskudte** for at finde dem igen. Åbn en kvittering under **Godkendte** og vælg **Fortryd godkendelse** for at genåbne. Læs [den fulde vejledning](KONTROLCENTER.md), også om [særskilt backup af historikken](REVIEW-STORAGE.md).
 
 ## Prøv pakken uden dine egne data
 
 Pak ZIP-filen ud. Åbn en terminal i mappen med `package.json`. Brug Node.js 22.13 eller nyere og kør `node serve.mjs`. Åbn [den isolerede lokale udgave](http://127.0.0.1:4173/?offlineTest=1) i en separat browserprofil. Brug eksempeldata. Kontosynkronisering er slået fra med dette link. Afslut serveren med Ctrl+C.
 
-Når den godkendte udgave er tilgængelig på din sædvanlige adresse, kan du installere den med Edge eller Chrome på Windows eller **Føj til startskærm → Installer** i Chrome på Android. Menunavnene kan variere. Vent på første indlæsning med forbindelse og prøv at genåbne appen offline. Genveje til en lokal testadresse bruger et andet lager end den normale app. Se [opdatering og gendannelse](MIGRATION-3.5.3.md) før versionsskift.
+Når den godkendte udgave er tilgængelig på din sædvanlige adresse, kan du installere den med Edge eller Chrome på Windows eller **Føj til startskærm → Installer** i Chrome på Android. Menunavnene kan variere. Vent på første indlæsning med forbindelse og prøv at genåbne appen offline. Genveje til en lokal testadresse bruger et andet lager end den normale app. Se [opdatering og gendannelse](REVIEW-STORAGE.md) før versionsskift.
 
 ## Registrér en arbejdsdag
 
@@ -43,4 +51,4 @@ Se **Løn → Lønkalender → Lønningsdage**. Du kan se optjeningsperioden, ug
 4. Se fremtidige ændringer og varsler i **Lønkalender**. Afprøv samme vagt med og uden godkendte ændringer i **Lønsimulator** eller vælg **Sammenlign 2026–2028**. Et interval omfatter alle kalenderdage. Tidligere arbejdsdage indgår kun som grundlag for ugens tælling. Scenarier forsvinder, når du forlader visningen.
 5. **Lønassistent** viser kontrolpunkter og planlagt kontra udført arbejde. Automatisk viser de første lønadvarsler i overblikket. Spørg mig viser antallet. Manuel holder forslagene i assistenten. Ændringer kræver dit valg.
 
-Under **Indstillinger → Teknisk kontrol → Quality Lab** findes status og tre fiktive kontrolberegninger. Den fulde udviklertest er beskrevet i [testrapporten](TEST-REPORT-3.5.3.md).
+Under **Indstillinger → Teknisk kontrol → Quality Lab** findes status og tre fiktive kontrolberegninger. Den fulde udviklertest er beskrevet i [testrapporten](TEST-REPORT-3.5.6.md).

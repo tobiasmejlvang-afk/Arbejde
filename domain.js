@@ -286,6 +286,11 @@ function atlTimeBuckets(entry, normalDate, hasSchedule, actualBounds = null, atl
   return {buckets, segments, pauseUncertain, precisionUncertain};
 }
 
+// Metadata belongs to a calculated row, never to the saved entry or its job.
+// The public calculation, including its legacy warning strings, is unchanged.
+const reviewData = new WeakMap();
+export const calculationFacts = row => reviewData.get(row);
+
 export function calculateAll(state) {
   const jobs = new Map(state.jobs.map(job => [job.id, job]));
   const restPlans=(state.plans||[]).filter(p=>p.kind==='off'&&p.restDay===true);
@@ -351,34 +356,41 @@ export function calculateAll(state) {
       const requestedTier2 = entry.overtimeTier2Minutes ?? 0;
       const automaticTier2 = restAllocation && restRule === 'tier2' ? overtime : timed?.buckets.tier2 ?? 0;
       const tier2 = Math.min(override ? requestedTier2 : atl ? automaticTier2 : 0, overtime);
-      const warnings = [];
+      const warnings = [], findings = [];
+      const warn = (issueCode, minutes, text) => {
+        warnings.push(text);
+        findings.push({issueCode, minutes});
+      };
       const previousAbsence=absences.get(entry.legacyAbsenceId);
       if(previousAbsence?.jobId===entry.jobId && previousAbsence.date===group.date)
-        warnings.push('Tidligere fravær og vagt deler normaldato. Begge registreringer er bevaret. Kontrollér dato og løn manuelt.');
+        warn('LEGACY_ABSENCE_CONFLICT', actual, 'Tidligere fravær og vagt deler normaldato. Begge registreringer er bevaret. Kontrollér dato og løn manuelt.');
       const compareManual=entry.overtimeMode==='manual'||(override && legacy && timed?.buckets.tier2>0);
       if(atl && compareManual && Math.abs(tier2-Math.min(automaticTier2,overtime))>1e-8){
-        warnings.push('Manuel fordeling afviger fra automatikken. Automatisk sats 2 er '+hours(Math.min(automaticTier2,overtime)/60)+' t.');
+        warn('MANUAL_OVERTIME_DIFFERENCE', Math.abs(tier2-Math.min(automaticTier2,overtime)), 'Manuel fordeling afviger fra automatikken. Automatisk sats 2 er '+hours(Math.min(automaticTier2,overtime)/60)+' t.');
       }
-      if(entry.dstMinutes)warnings.push('Uret blev stillet om. Betalt varighed er korrigeret med '+entry.dstMinutes+' minutter. Kontrollér tidsbestemte tillæg.');
+      if(entry.dstMinutes)warn('CLOCK_CHANGE', Math.abs(entry.dstMinutes), 'Uret blev stillet om. Betalt varighed er korrigeret med '+entry.dstMinutes+' minutter. Kontrollér tidsbestemte tillæg.');
       const fullyClassified = timed && !positiveRemainder(actual - timed.buckets.tier2);
       const knownManualQuantity = (override || legacy || restAllocation && restRule === 'tier2') && (restDay || extraDay || (legacy && !overtime));
-      if (atl && !hasSchedule && !fullyClassified && !knownManualQuantity) warnings.push('Normale start- og sluttider mangler. Overarbejdet kan kræve manuel kontrol.');
-      if (timed?.pauseUncertain) warnings.push('Pausens placering er ukendt. Pausen er trukket fra de højeste satser først.');
+      if (atl && !hasSchedule && !fullyClassified && !knownManualQuantity) warn('MISSING_NORMAL_SCHEDULE', actual, 'Normale start- og sluttider mangler. Overarbejdet kan kræve manuel kontrol.');
+      if (timed?.pauseUncertain) warn('UNKNOWN_BREAK_TIME', entry.breakMinutes, 'Pausens placering er ukendt. Pausen er trukket fra de højeste satser først.');
       // A single overtime tier can span two different wages or holiday subtotals.
       // Check the original interval, even if the provisional break erased one side.
       if (!timed?.pauseUncertain && entry.breakMinutes>0 && !entry.paidBreak && !entry.breakStart && !entry.breaks?.length && entry.end<entry.start && entry.end!=='00:00') {
         const next=addDays(entry.date,1), contract=jobs.get(first.jobId);
         const left=effectiveJob(contract,entry.date), right=effectiveJob(contract,next);
         if (isSundayOrHoliday(entry.date)!==isSundayOrHoliday(next) || rateKeys.some(k=>left[k]!==right[k]))
-          warnings.push('Pausens placering omkring midnat er ukendt. Angiv tidspunktet for at kontrollere løn og helligdagstimer.');
+          warn('UNKNOWN_MIDNIGHT_BREAK', entry.breakMinutes, 'Pausens placering omkring midnat er ukendt. Angiv tidspunktet for at kontrollere løn og helligdagstimer.');
       }
-      if (timed?.precisionUncertain) warnings.push('Timemaps nettotid afviger fra klokkeslættene. Forskellen er trukket fra sidst på vagten; kontrollér fordelingen ved faste mødetider.');
-      if (!override && restAllocation && !fullyClassified && restRule === 'review') warnings.push('Alle timer er overarbejde på fridagen. Vælg satsfordelingen på jobbet, eller angiv minutter på sats 2 efter jeres aftale.');
+      if (timed?.precisionUncertain) warn('TIMEMAP_NET_DIFFERS', rawShiftMinutes(entry)-actual, 'Timemaps nettotid afviger fra klokkeslættene. Forskellen er trukket fra sidst på vagten; kontrollér fordelingen ved faste mødetider.');
+      const reviewRest = restAllocation && !fullyClassified && restRule === 'review';
+      if (!override && reviewRest) warn('REST_DAY_RATE_UNDEFINED', overtime, 'Alle timer er overarbejde på fridagen. Vælg satsfordelingen på jobbet, eller angiv minutter på sats 2 efter jeres aftale.');
       if (!override && timed && !(restAllocation && restRule === 'tier2') && positiveRemainder(overtime - timed.buckets.tier1 - timed.buckets.tier2)) {
-        warnings.push('Satsen for en del af overarbejdet skal bekræftes. Disse minutter er beregnet på sats 1.');
+        warn('OVERTIME_ALLOCATION_UNCONFIRMED', overtime - timed.buckets.tier1 - timed.buckets.tier2, 'Satsen for en del af overarbejdet skal bekræftes. Disse minutter er beregnet på sats 1.');
       }
       const spans=times.segments;
       allocation.set(entry.id, {
+        review:{findings,reviewRest,explicitOT,restAllocation,
+          invalidSchedule:entry.overtimeBasis==='fixedSchedule' && !hasNormalHours(entry)},
         segments:classifySegments(spans,ordinary,tier2),rest:weeklyRest,automaticTier2Minutes:Math.min(automaticTier2,overtime),
         actualHours: actual / 60, baseHours: (ordinary + guarantee) / 60, overtimeHours: overtime / 60,
         overtimeTier1Hours: (overtime - tier2) / 60, overtimeTier2Hours: tier2 / 60,
@@ -409,15 +421,23 @@ export function calculateAll(state) {
       const nominalHours = isRestDay(entry, workingState) ? 0 : calculated.nominalHours;
       calculated = {...calculated, nominalHours, baseHours: nominalHours * (Number(job?.sickPayPercent) || 0) / 100};
     }
+    const review = calculated.review || {findings:[]};
+    const report = (issueCode, minutes, subject) => review.findings.push({issueCode, minutes, subject});
+    if (contract.payroll?.rules?.length) review.rules = new Set();
     const rates = overtimeRates(job);
     if (rates.type === 'total' && [calculated.overtimeTier1Hours && rates.tier1, calculated.overtimeTier2Hours && rates.tier2].some(rate => rate > 0 && rate < job.hourlyRate)) {
+      const lowHours = (rates.tier1 > 0 && rates.tier1 < job.hourlyRate ? calculated.overtimeTier1Hours : 0)
+        + (rates.tier2 > 0 && rates.tier2 < job.hourlyRate ? calculated.overtimeTier2Hours : 0);
+      report('LOW_TOTAL_RATE', lowHours * 60);
       calculated = {...calculated, overtimeAllocationMode: 'needsReview', overtimeWarnings: [...calculated.overtimeWarnings, 'En fuld overarbejdssats er lavere end normaltimelønnen. Er beløbene tillæg, skal jobbet bruge tillæg oven i timeløn.']};
     }
-    const priced=payment(entry,contract,calculated,date,{seen,minimumPaid,hours:totals.get(entry.jobId+'/'+date)||0,
+    const priced=payment(entry,contract,calculated,date,{report,reviewRules:review.rules,seen,minimumPaid,hours:totals.get(entry.jobId+'/'+date)||0,
       workedOnDate:workedDates.has(entry.jobId+'/'+date)});
-    const {segments,...hours}=calculated;
+    const {segments,review:metadata,...hours}=calculated;
     if(priced.overtimeWarnings.length)hours.overtimeAllocationMode='needsReview';
-    return {entry,job,...hours,...priced};
+    const row = {entry,job,...hours,...priced};
+    reviewData.set(row,review);
+    return row;
   });
 }
 export function summarize(rows) {
@@ -592,6 +612,7 @@ export function validateEntry(entry, state, skipConflicts = false) {
 // prototype-like names, so backups cannot smuggle unrelated application state.
 const JOB_KEYS = ['payroll','id', 'name', 'employer', 'role', 'employment', 'startDate', 'scheme', 'weekdayHours', 'fridayHours', 'hourlyRate', 'overtimeRate', 'overtimeRate2', 'overtimeRateType', 'restDayOvertimeRule', 'overtimeRule', 'normalStart', 'normalEnd', 'periodType', 'periodAnchor', 'payday', 'paydayOffset', 'pensionEmployee', 'pensionEmployer', 'pensionBase', 'holidayPercent', 'choicePercent', 'holidayDays', 'freeHolidayDays', 'sickPayPercent', 'notes'];
 const ENTRY_KEYS = ['legacyAbsenceId','paidBreak','breaks','overtimeMode','restMode','dstMinutes','callout','id', 'date', 'jobId', 'type', 'scheme', 'start', 'end', 'normalDate', 'normalStart', 'normalEnd', 'breakMinutes', 'breakStart', 'vehicle', 'route', 'crew', 'driver', 'colleague', 'planId', 'timerId', 'empties', 'waste', 'extras', 'notes', 'restDay', 'photos', 'overtimeTier2Minutes', 'overtimeBasis', 'recordedWorkMinutes', 'workTimeSource'];
+export const isEntryField = key => ENTRY_KEYS.includes(key);
 const EXTRA_KEYS = ['id', 'kind', 'task', 'minutes', 'vehicle', 'forVehicle', 'from', 'to', 'address', 'waste', 'container', 'paidOvertime'];
 const PLAN_KEYS = ['originalCollectionDate','breakMinutes','id', 'date', 'from', 'to', 'weekdays', 'jobId', 'scheme', 'title', 'start', 'end', 'vehicle', 'route', 'notes', 'driver', 'colleague', 'crew', 'people', 'kind', 'source', 'restDay'];
 const PLAN_SOURCE_KEYS = ['type', 'fileName', 'fileHash', 'page', 'row', 'importedAt', 'week', 'year'];

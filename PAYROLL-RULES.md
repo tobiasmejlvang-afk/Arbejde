@@ -1,4 +1,6 @@
-# Lønregler · motor 3.5.5
+# Lønregler · motor 3.5.6
+
+Kontrolcenter bruger det eksisterende lønresultat. Versionsnummeret identificerer koden. Ingen lønsats eller betalingsregel ændres i denne version. En kvittering ændrer kun kontrollens status. Den kan aldrig bekræfte en overenskomst, gøre et skøn endeligt eller udløse betaling. Se [kontrolregler](KONTROLCENTER.md).
 
 ## Beslutningsrækkefølge
 

@@ -1,5 +1,14 @@
 # Ændringslog
 
+## 3.5.6 · til gennemgang
+
+- Tilføjet kontrolbanner, direkte adgang til hver afvigelse, tid i dag, den eksisterende timer og Kontrolcenter med tre faner, filtrering, samlet godkendelse og frister i dansk tid.
+- Skilt registreringer fra problemer og kontrolkvitteringer fra løn. Nye problemkoder følger beregningens faktiske valg. Tidligere advarselstekster kan stadig bruges i andre visninger.
+- Rettet sammenblanding af historisk uvalgt grundlag, faktisk start, aftalte tider, ekstratur, fridag og bevidst nul på sats 2. Ingen nye satser eller ændret betaling.
+- Vagt- og jobformularer sammenligner kladden med de viste startværdier. De viser den berørte løn før gemning og bevarer kladden, hvis en ændring af en eksisterende post ikke kan gemmes.
+- Åbning af en ældre arbejdsfil medfører ikke længere en automatisk migreringsskrivning. Kontroljournalen har egen validering, backup og konflikthåndtering. En afbrudt udskiftning af arbejdsrummet skal afsluttes før næste godkendelse.
+- Opdateret mobilvisning, tilgængelighed, cache og lokal testpakke. Se [afgrænsninger](KNOWN-ISSUES.md) og [testresultater](TEST-REPORT-3.5.6.md).
+
 ## 3.5.5 · 25. december 2026
 
 - En stigning på 4,50 kr. uden kendt grundløn blev vist som timeløn. Lønkalenderen viser nu, at grundlønnen mangler, og udelader prognosen.

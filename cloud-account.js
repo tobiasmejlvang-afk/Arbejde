@@ -37,10 +37,18 @@ export function createCloudAccount({switchWorkspace, readState, applyState, canA
       'local-write-failed':'Kontrollér den lokale lagerplads og andre faner. Data kunne ikke gemmes.',
       'state-changing':'Data ændres stadig. Synkronisér igen, når ændringerne er gemt.'
     })[status.reason] || 'Synkroniseringen fortsætter, når formularen er lukket og timeren er gemt.',
-    conflict: 'Der er forskellige ændringer på denne enhed og på kontoen. Vælg hvilken version du vil beholde.',
+    conflict: status.reason==='schema-downgrade'
+      ? 'Arbejdsrummene har forskellige ændringer og dataformater. Tag en sikkerhedskopi før valget. Kun '+(status.newerFormat==='cloud'?'kontoens':'enhedens')+' version kan bruges uden at nedgradere data.'
+      : 'Der er forskellige ændringer på denne enhed og på kontoen. Vælg hvilken version du vil beholde.',
     error: status.error?.message || 'Synkronisering afventer forbindelse.'
   })[status.state] || 'Klargør synkronisering';
-  const panel = () => `<p role="status" class="settings-copy muted" data-cloud-status>${escape(user && !recovery ? stateText() : notice)}</p>${user && !recovery ? `${notice ? `<p role="alert" class="settings-copy">${escape(notice)}</p>` : ''}<div class="backup-actions"><button class="button secondary" type="button" data-cloud="sync">Synkronisér nu</button>${status.state === 'conflict' ? '<button class="button secondary" type="button" data-cloud="use-cloud">Brug kontoens version</button><button class="button secondary" type="button" data-cloud="use-device">Brug enhedens version</button>' : ''}</div>` : ''}`;
+  function conflictActions(){
+    if(status.state!=='conflict')return '';
+    const account='<button class="button secondary" type="button" data-cloud="use-cloud">Brug kontoens version</button>';
+    const device='<button class="button secondary" type="button" data-cloud="use-device">Brug enhedens version</button>';
+    return status.newerFormat==='cloud'?account:status.newerFormat==='device'?device:account+device;
+  }
+  const panel = () => `<p role="status" class="settings-copy muted" data-cloud-status>${escape(user && !recovery ? stateText() : notice)}</p>${user && !recovery ? `${notice ? `<p role="alert" class="settings-copy">${escape(notice)}</p>` : ''}<div class="backup-actions"><button class="button secondary" type="button" data-cloud="sync">Synkronisér nu</button>${conflictActions()}</div>` : ''}`;
   function refresh() {
     const target = document.querySelector('[data-cloud-status-panel]');
     if (target) target.innerHTML = panel();
@@ -100,7 +108,7 @@ export function createCloudAccount({switchWorkspace, readState, applyState, canA
     if (accountId) {
       const known = uploaded, workspace = getStore();
       engine = createCloudSync({remote: remoteFor(accountId, known), storage, metaKey: `arbejde.sync.${PROJECT}.${accountId}`,
-        readState, applyState, canApply, hasLocal, onStatus: setStatus,
+        readState, applyState, canApply, hasLocal, onStatus: setStatus,deferMigration:workspace.deferMigration,
         preserveCloud: raw => workspace.preserveCloud(raw),
         uploadPhotos: document => uploadPhotos(accountId, document, known, workspace)});
       if (!recovery) engine.sync();
