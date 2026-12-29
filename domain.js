@@ -1,7 +1,8 @@
 import {isSundayOrHoliday,classifyDay} from './calendar.js';
-import {effectiveJob,payment,classifySegments,validatePayroll,checkFields,rateKeys} from './payroll.js';
+import {effectiveJob,payment,dailyAdjustments,classifySegments,validatePayroll,checkFields,rateKeys} from './payroll.js';
 import {validateDirectory} from './directory-domain.js';
 import {validateWasteCentres} from './waste-centres.js';
+import {matchSchedulePerson} from './schedule-parser.js';
 
 // All dates are date-only ISO values and all arithmetic uses UTC to avoid DST drift.
 // Contract assumptions are explicit: 12.33 × 3 = 36.99 h and 4 × 7.4 + 7 = 36.6 h,
@@ -113,11 +114,26 @@ export function paydaysBetween(job,from,to){
   return periods;
 }
 
+// A shared import may include colleagues on the same job. The payroll index,
+// form, calendar suggestions and daily tools must use the same personal scope.
+export function isPersonalPlan(state, plan) {
+  if (!['pdf','calendar'].includes(plan.source?.type)) return true;
+  const {defaultDriver,defaultVehicle} = state.settings || {};
+  if (typeof defaultDriver === 'string' && defaultDriver.trim()) {
+    const people = Array.isArray(plan.people) ? plan.people : [];
+    const match = matchSchedulePerson({person:plan.driver || '', people:[plan.driver, ...people].filter(Boolean)}, defaultDriver);
+    return match.match && !match.needsReview;
+  }
+  const normalize = value => String(value || '').trim().toLocaleLowerCase('da-DK');
+  return !normalize(defaultVehicle) || normalize(plan.vehicle) === normalize(defaultVehicle);
+}
+
 export function isPlannedRestDay(state, jobId, date) {
   if (!validDate(date)) return false;
   const weekday = new Date(stamp(date)).getUTCDay() || 7;
   return state.restIndex?.has(jobId+'/'+date)||(state.plans || []).some(plan => plan.jobId === jobId && plan.kind === 'off' && plan.restDay === true
-    && (plan.date ? plan.date === date : date >= plan.from && date <= plan.to && plan.weekdays?.includes(weekday)));
+    && (plan.date ? plan.date === date : date >= plan.from && date <= plan.to && plan.weekdays?.includes(weekday))
+    && isPersonalPlan(state, plan));
 }
 
 export function isRestDay(entry, state) {
@@ -201,7 +217,7 @@ function atlTimeBuckets(entry, normalDate, hasSchedule, actualBounds = null, atl
   const pauses = pauseIntervals(entry, start, end);
   const buckets = {regular: 0, tier1: 0, tier2: 0, unclassified: 0};
   const segments = [];
-  const add = (key, from, to) => { if(to<=from)return; buckets[key] += to-from; segments.push({key, from, minutes:to-from}); };
+  const add = (key, from, to, calendarRate=false) => { if(to<=from)return; buckets[key] += to-from; segments.push({key, from, minutes:to-from,calendarRate}); };
   let calendarRateBoundary = false;
 
   for (let day = firstDay; day < end; day += MINUTES_PER_DAY) {
@@ -229,9 +245,9 @@ function atlTimeBuckets(entry, normalDate, hasSchedule, actualBounds = null, atl
       const from = boundaries[index - 1], to = boundaries[index];
       const middle = (from + to) / 2;
       if (pauses.some(pause=>middle>=pause[0]&&middle<pause[1])) continue;
-      if(special){add('tier2',from,to);continue;}
+      if(special){add('tier2',from,to,true);continue;}
       if ((isEve && middle >= eveBoundary) || (hasSchedule && middle >= tier2Start)) {
-        add('tier2', from, to);
+        add('tier2', from, to, isEve && middle >= eveBoundary);
       } else if (hasSchedule && ((middle >= normalStart - 60 && middle < normalStart) || middle >= normalEnd)) {
         add('tier1', from, to);
       } else if ((halfDay && middle >= noon) || (hasSchedule && middle < normalStart - 60)) {
@@ -252,7 +268,7 @@ function atlTimeBuckets(entry, normalDate, hasSchedule, actualBounds = null, atl
       if(delta>0){
         // A repeated local hour is a second interval, never an extension into 03–04.
         const from=Math.floor(seg.from/1440)*1440+120;
-        segments.splice(segments.indexOf(seg)+1,0,{key:seg.key,from,minutes:n});
+        segments.splice(segments.indexOf(seg)+1,0,{...seg,from,minutes:n});
       }else seg.minutes-=n;
       buckets[seg.key]+=Math.sign(delta)*n;left-=n;
       if(!left)break;
@@ -293,11 +309,11 @@ export const calculationFacts = row => reviewData.get(row);
 
 export function calculateAll(state) {
   const jobs = new Map(state.jobs.map(job => [job.id, job]));
-  const restPlans=(state.plans||[]).filter(p=>p.kind==='off'&&p.restDay===true);
+  const restPlans=(state.plans||[]).filter(p=>p.kind==='off'&&p.restDay===true&&isPersonalPlan(state,p));
   const restIndex=new Set(restPlans.filter(p=>p.date).map(p=>p.jobId+'/'+p.date));
   const workingState={...state,plans:restPlans.filter(p=>!p.date),restIndex,jobsById:jobs};
   const sorted = [...state.entries].sort((a, b) => a.date.localeCompare(b.date) || (a.start || '').localeCompare(b.start || '') || a.id.localeCompare(b.id));
-  const absences=new Map(sorted.filter(e=>e.type!=='work').map(e=>[e.id,e]));
+  const absences=new Map(sorted.filter(e=>e.type!=='work').map(e=>[e.jobId+'/'+e.date,e]));
   const days = new Map();
   const weekDays = new Map();
   for (const entry of sorted) {
@@ -361,8 +377,11 @@ export function calculateAll(state) {
         warnings.push(text);
         findings.push({issueCode, minutes});
       };
-      const previousAbsence=absences.get(entry.legacyAbsenceId);
-      if(previousAbsence?.jobId===entry.jobId && previousAbsence.date===group.date)
+      // Deferred migration deliberately leaves legacyAbsenceId absent. Detect
+      // the original pair by job and normal date without changing either row.
+      const previousAbsence=absences.get(entry.jobId+'/'+group.date);
+      if(previousAbsence&&(entry.legacyAbsenceId===previousAbsence.id||
+        (state.schemaVersion===undefined&&entry.date!==group.date)))
         warn('LEGACY_ABSENCE_CONFLICT', actual, 'Tidligere fravær og vagt deler normaldato. Begge registreringer er bevaret. Kontrollér dato og løn manuelt.');
       const compareManual=entry.overtimeMode==='manual'||(override && legacy && timed?.buckets.tier2>0);
       if(atl && compareManual && Math.abs(tier2-Math.min(automaticTier2,overtime))>1e-8){
@@ -383,7 +402,10 @@ export function calculateAll(state) {
       }
       if (timed?.precisionUncertain) warn('TIMEMAP_NET_DIFFERS', rawShiftMinutes(entry)-actual, 'Timemaps nettotid afviger fra klokkeslættene. Forskellen er trukket fra sidst på vagten; kontrollér fordelingen ved faste mødetider.');
       const reviewRest = restAllocation && !fullyClassified && restRule === 'review';
-      if (!override && reviewRest) warn('REST_DAY_RATE_UNDEFINED', overtime, 'Alle timer er overarbejde på fridagen. Vælg satsfordelingen på jobbet, eller angiv minutter på sats 2 efter jeres aftale.');
+      if (!override && reviewRest) {
+        const confirmed=times.segments.reduce((sum,s)=>sum+(s.calendarRate?s.minutes:0),0);
+        warn('REST_DAY_RATE_UNDEFINED',positiveRemainder(overtime-confirmed),'Alle timer er overarbejde på fridagen. Vælg satsfordelingen på jobbet, eller angiv minutter på sats 2 efter jeres aftale.');
+      }
       if (!override && timed && !(restAllocation && restRule === 'tier2') && positiveRemainder(overtime - timed.buckets.tier1 - timed.buckets.tier2)) {
         warn('OVERTIME_ALLOCATION_UNCONFIRMED', overtime - timed.buckets.tier1 - timed.buckets.tier2, 'Satsen for en del af overarbejdet skal bekræftes. Disse minutter er beregnet på sats 1.');
       }
@@ -400,11 +422,10 @@ export function calculateAll(state) {
       });
     }
   }
-  const seen=new Set(), totals=new Map(), minimumPaid=new Map(), workedDates=new Set();
+  const adjustments=dailyAdjustments(orderedDays,jobs,allocation);
+  const seen=new Set(), workedDates=new Set();
   for(const entry of sorted){
     const c=allocation.get(entry.id);if(!c)continue;
-    const k=entry.jobId+'/'+workDate(entry,jobs.get(entry.jobId));
-    totals.set(k,(totals.get(k)||0)+c.actualHours+c.guaranteeHours);
     for(const segment of c.segments)workedDates.add(entry.jobId+'/'+iso(segment.from*60000));
   }
   return sorted.map(entry => {
@@ -424,14 +445,7 @@ export function calculateAll(state) {
     const review = calculated.review || {findings:[]};
     const report = (issueCode, minutes, subject) => review.findings.push({issueCode, minutes, subject});
     if (contract.payroll?.rules?.length) review.rules = new Set();
-    const rates = overtimeRates(job);
-    if (rates.type === 'total' && [calculated.overtimeTier1Hours && rates.tier1, calculated.overtimeTier2Hours && rates.tier2].some(rate => rate > 0 && rate < job.hourlyRate)) {
-      const lowHours = (rates.tier1 > 0 && rates.tier1 < job.hourlyRate ? calculated.overtimeTier1Hours : 0)
-        + (rates.tier2 > 0 && rates.tier2 < job.hourlyRate ? calculated.overtimeTier2Hours : 0);
-      report('LOW_TOTAL_RATE', lowHours * 60);
-      calculated = {...calculated, overtimeAllocationMode: 'needsReview', overtimeWarnings: [...calculated.overtimeWarnings, 'En fuld overarbejdssats er lavere end normaltimelønnen. Er beløbene tillæg, skal jobbet bruge tillæg oven i timeløn.']};
-    }
-    const priced=payment(entry,contract,calculated,date,{report,reviewRules:review.rules,seen,minimumPaid,hours:totals.get(entry.jobId+'/'+date)||0,
+    const priced=payment(entry,contract,calculated,date,{report,reviewRules:review.rules,seen,adjustments:adjustments.get(entry.id),
       workedOnDate:workedDates.has(entry.jobId+'/'+date)});
     const {segments,review:metadata,...hours}=calculated;
     if(priced.overtimeWarnings.length)hours.overtimeAllocationMode='needsReview';

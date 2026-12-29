@@ -1,6 +1,6 @@
 import {classifyDay,isSundayOrHoliday} from './calendar.js';
 
-export const ENGINE='3.5.6';
+export const ENGINE='3.5.7';
 export const amounts={hourlyRate:'Grundløn',overtimeRate:'Overarbejde 1',overtimeRate2:'Overarbejde 2',
   choicePercent:'Frivalg %',holidayPercent:'Ferie %',pensionEmployee:'Egen pension %',pensionEmployer:'Arbejdsgiverpension %',
   shPercent:'SH %',otherPercent:'Øvrig opsparing %',sickPayPercent:'Sygeløn %'};
@@ -213,6 +213,91 @@ function timedRules(list,minute){
     return a<b?minute>=a&&minute<b:minute>=a||minute<b;
   });
 }
+// Return the length covered by a time window within one calendar day.
+// Both the payable spans and the original interval can cross midnight.
+function coverage(rule,start,end){
+  if(!rule.start)return end-start;
+  const a=clockMinutes(rule.start),b=clockMinutes(rule.end);
+  const overlap=(lo,hi)=>Math.max(0,Math.min(end,hi)-Math.max(start,lo));
+  return a<b?overlap(a,b):overlap(0,b)+overlap(a,1440);
+}
+function variablePremium(entry,contract,rest,reviewRules){
+  const from=clockMinutes(entry.start),to=clockMinutes(entry.end)+(entry.end<entry.start?1440:0);
+  const portions=[[entry.date,from,Math.min(to,1440)]];
+  if(to>1440)portions.push([new Date(Date.parse(entry.date)+86400000).toISOString().slice(0,10),0,to-1440]);
+  let variable=false;
+  for(const rule of contract.payroll.rules){
+    if(!rule.approved||rule.type==='piece')continue;
+    let minutes=0;
+    for(const [date,start,end] of portions){
+      if(active(rule,date)&&matches(rule,classifyDay(date,contract),entry,rest))minutes+=coverage(rule,start,end);
+    }
+    if(minutes>0&&minutes<to-from){
+      reviewRules?.add(rule);
+      variable=true;
+    }
+  }
+  return variable;
+}
+
+const byValue=(a,b)=>b.value-a.value||b.priority-a.priority||a.id.localeCompare(b.id);
+function fixedAmounts(rules){
+  const fixed=rules.filter(r=>r.type==='day');
+  const replace=fixed.filter(r=>r.combine==='replace').sort((a,b)=>b.priority-a.priority||byValue(a,b))[0];
+  const chosen=replace||fixed.filter(r=>r.combine==='highest').sort(byValue)[0];
+  return fixed.filter(r=>r===chosen||r.combine==='stack'&&(!replace||r.priority>replace.priority));
+}
+
+// Decide fixed payments across all eligible spans before pricing the first
+// row. Fixed amounts belong to calendar days. Minimums use normal workdays,
+// except for an explicit callout which must first meet its own floor.
+export function dailyAdjustments(groups,jobs,allocation){
+  const result=new Map(),calendar=new Map(),rulesByJob=new Map();
+  for(const job of jobs.values()){
+    const rules=job.payroll?.rules?.filter(r=>r.approved&&(r.type==='day'||r.type==='minimum'));
+    if(rules?.length)rulesByJob.set(job.id,rules);
+  }
+  if(!rulesByJob.size)return result;
+  function add(entry,part){
+    if(!result.has(entry.id))result.set(entry.id,[]);
+    result.get(entry.id).push(part);
+  }
+  for(const group of groups){
+    const job=jobs.get(group.entries[0].jobId),rules=rulesByJob.get(job.id);
+    if(!rules)continue;
+    let hours=0,dayMinimum,owner;
+    for(const entry of group.entries){
+      const c=allocation.get(entry.id);
+      let callMinimum;
+      for(const span of c.segments){
+        const date=isoMinute(span.from),start=span.from%1440,day=classifyDay(date,job);
+        for(const r of rules){
+          if(!active(r,date)||!matches(r,day,entry,c.rest)||!coverage(r,start,start+span.minutes))continue;
+          if(r.type==='day'){
+            const key=job.id+'/'+date;
+            if(!calendar.has(key))calendar.set(key,{date,entries:new Map()});
+            const entries=calendar.get(key).entries;
+            if(!entries.has(r))entries.set(r,entry);
+          }else if(r.when==='callout'){
+            if(!callMinimum||byValue(r,callMinimum)<0)callMinimum=r;
+          }else if(!dayMinimum||byValue(r,dayMinimum)<0){
+            dayMinimum=r;
+            owner=entry;
+          }
+        }
+      }
+      const paid=c.actualHours+c.guaranteeHours;
+      const topUp=(callMinimum?.value||0)-paid;
+      if(topUp>1e-9)add(entry,{rule:callMinimum,hours:topUp});
+      hours+=paid+Math.max(0,topUp);
+    }
+    if(dayMinimum&&dayMinimum.value-hours>1e-9)add(owner,{rule:dayMinimum,hours:dayMinimum.value-hours});
+  }
+  for(const {date,entries} of calendar.values()){
+    for(const rule of fixedAmounts([...entries.keys()]))add(entries.get(rule),{rule,date});
+  }
+  return result;
+}
 function totalRate(job,kind){
   if(kind==='regular')return job.hourlyRate||0;
   return (kind==='tier2'?job.overtimeRate2:job.overtimeRate)||0;
@@ -266,22 +351,31 @@ function savings(b,job){
   return {choice,holidayAccrual,pensionBaseAmount,employeeBaseAmount,employerBaseAmount,sh:job.shIncluded?0:calc('shBase','shPercent'),other:calc('otherBase','otherPercent'),
     pensionEmployee:calc('employeeBase','pensionEmployee',job.pensionBase),pensionEmployer:calc('employerBase','pensionEmployer',job.pensionBase)};
 }
+// Unrounded buckets hold øre × minutes. Integer minutes and two-decimal
+// rates therefore add exactly, irrespective of how a shift is partitioned.
+// Keep finer percentage rates and legacy fractional minutes until settlement.
+function ore(kr){
+  const n=kr*100;
+  return Math.abs(n-Math.round(n))<=Math.abs(n)*Number.EPSILON*4?Math.round(n):n;
+}
+const settle=units=>money(units/6000);
 const newAmounts=()=>({basePay:0,ot1:0,ot2:0,base1:0,base2:0,extraPay:0});
-function addTime(amounts,kind,qty,base,pick){
-  if(kind==='regular')amounts.basePay+=qty*base;
+function addTime(amounts,kind,minutes,base,pick){
+  const ordinary=minutes*ore(base);
+  if(kind==='regular')amounts.basePay+=ordinary;
   else{
     const k=kind==='tier1'?1:2;
-    amounts['ot'+k]+=qty*(base+pick.ot);
-    amounts['base'+k]+=qty*base;
+    amounts['ot'+k]+=minutes*ore(base+pick.ot);
+    amounts['base'+k]+=ordinary;
   }
-  for(const {rate} of pick.chosen)amounts.extraPay+=qty*rate;
+  for(const {rate} of pick.chosen)amounts.extraPay+=minutes*ore(rate);
 }
 function roundedWage(b){
-  const basePay=money(b.basePay),overtimeTier1Pay=money(b.ot1),overtimeTier2Pay=money(b.ot2),extraPay=money(b.extraPay);
+  const basePay=settle(b.basePay),overtimeTier1Pay=settle(b.ot1),overtimeTier2Pay=settle(b.ot2),extraPay=settle(b.extraPay);
   const overtimePay=money(overtimeTier1Pay+overtimeTier2Pay),grossPay=money(basePay+overtimePay+extraPay);
-  const overtimeBasePay=money(money(b.base1)+money(b.base2));
+  const overtimeBasePay=money(settle(b.base1)+settle(b.base2));
   return {basePay,overtimePay,overtimeBasePay,overtimeTier1Pay,overtimeTier2Pay,
-    overtimeTier1SupplementPay:money(overtimeTier1Pay-money(b.base1)),overtimeTier2SupplementPay:money(overtimeTier2Pay-money(b.base2)),extraPay,grossPay};
+    overtimeTier1SupplementPay:money(overtimeTier1Pay-settle(b.base1)),overtimeTier2SupplementPay:money(overtimeTier2Pay-settle(b.base2)),extraPay,grossPay};
 }
 export function payment(entry,contract,c,normalDate,daily){
   const timeline=[], detail=[], missing=new Set(), buckets=new Map(), units=contract.payroll?.rules||[];
@@ -292,7 +386,7 @@ export function payment(entry,contract,c,normalDate,daily){
     missing.add(field);
     missingMinutes.set(field,(missingMinutes.get(field)||0)+minutes);
   }
-  let sundayHolidayMinutes=0;
+  let sundayHolidayMinutes=0,lowRateMinutes=0;
   const bucket=date=>{
     if(!buckets.has(date))buckets.set(date,{job:effectiveJob(contract,date),...newAmounts(),special:newAmounts()});
     return buckets.get(date);
@@ -307,18 +401,10 @@ export function payment(entry,contract,c,normalDate,daily){
     const key=JSON.stringify([contract.id,date,rule.id]);
     if(daily.seen.has(key))return;
     daily.seen.add(key);
-    bucket(date).extraPay+=amount;
+    bucket(date).extraPay+=ore(amount)*60;
     detail.push({date,name:rule.name,amount:money(amount),source:rule.source});
   };
-  let minimum=0,minimumRule;
-  const oneDay=(rules,date)=>{
-    const fixed=rules.filter(r=>r.type==='day');
-    const order=(a,b)=>b.priority-a.priority||b.value-a.value;
-    const replace=fixed.filter(r=>r.combine==='replace').sort(order)[0];
-    const chosen=replace||fixed.filter(r=>r.combine==='highest').sort((a,b)=>b.value-a.value)[0];
-    for(const r of fixed)if(r===chosen||r.combine==='stack'&&(!replace||r.priority>replace.priority))once(r,date,r.value);
-    for(const r of rules)if(r.type==='minimum'&&r.value>minimum){minimum=r.value;minimumRule=r;}
-  };
+  const adjustments=daily.adjustments||[];
   const regularDate=bucket(normalDate),profile=regularDate.job;
   const absence=entry.type!=='work';
   if(absence){
@@ -326,7 +412,9 @@ export function payment(entry,contract,c,normalDate,daily){
     for(const rule of benefits)daily.reviewRules?.add(rule);
     const rules=daily.workedOnDate?[]:benefits;
     if(daily.workedOnDate&&benefits.length)warn('HOLIDAY_WORK_CONFLICT',0,'Der er registreret arbejde på kalenderdagen. Betaling for en arbejdsfri helligdag er udeladt og skal kontrolleres.');
-    oneDay(rules,normalDate);
+    for(const r of fixedAmounts(rules))once(r,normalDate,r.value);
+    const minimum=rules.filter(r=>r.type==='minimum').sort(byValue)[0];
+    if(minimum?.value)adjustments.push({rule:minimum,hours:minimum.value});
     const hourly=rules.filter(r=>r.freeHours&&!['day','minimum'].includes(r.type));
     for(const {rule:r,rate} of selectRules(hourly,profile,intervalMissing).chosen){
       once(r,normalDate,r.freeHours*rate);
@@ -352,9 +440,16 @@ export function payment(entry,contract,c,normalDate,daily){
         continue;
       }
       const date=dates[0],amount=entry.empties*rule.value;
-      bucket(date).extraPay+=amount;
+      bucket(date).extraPay+=ore(amount)*60;
       detail.push({date,name:rule.name+' · '+entry.empties+' tømninger',amount:money(amount),source:rule.source});
     }
+  }
+  // Inspect the full interval before any unplaced break is deducted, even if
+  // that deduction removed an entire premium window from the paid spans.
+  if(!absence&&units.length&&entry.breakMinutes>0&&!entry.paidBreak&&!entry.breakStart&&!entry.breaks?.length&&
+     !c.review.findings.some(f=>['UNKNOWN_MIDNIGHT_BREAK','UNKNOWN_BREAK_TIME'].includes(f.issueCode))&&
+     variablePremium(entry,contract,c.rest,daily.reviewRules)){
+    warn('UNKNOWN_PREMIUM_BREAK',entry.breakMinutes,'Pausens placering kan ændre tillæggene. Angiv tidspunktet for den ubetalte pause.');
   }
   for(const seg of c.segments||[]){
     const date=isoMinute(seg.from),dayStart=Math.floor(seg.from/1440)*1440,b=bucket(date),job=b.job;
@@ -370,26 +465,36 @@ export function payment(entry,contract,c,normalDate,daily){
       if(minutes<1e-8)continue;
       const applicable=timedRules(list,from-dayStart);
       for(const rule of applicable)if(rule.type!=='piece')daily.reviewRules?.add(rule);
-      oneDay(applicable,date);
-      const h=job.hourlyRate||0,qty=minutes/60;
+      const h=job.hourlyRate||0;
       intervalMissing.clear();
       const pick=selectRules(applicable.filter(r=>!['day','minimum','piece'].includes(r.type)),job,intervalMissing,seg.kind);
       if(!h&&(seg.kind==='regular'||job.overtimeRateType==='supplement'||pick.replaced))intervalMissing.add('hourlyRate');
       for(const field of intervalMissing)missingRate(field,minutes);
-      addTime(b,seg.kind,qty,h,pick);
+      if(seg.kind!=='regular'&&!pick.replaced&&job.overtimeRateType!=='supplement'&&totalRate(job,seg.kind)>0&&totalRate(job,seg.kind)<h)
+        lowRateMinutes+=minutes;
+      addTime(b,seg.kind,minutes,h,pick);
       // The Sunday/holiday subtotal excludes guarantees, absence, minimums,
       // piece and day rates. Use the same wage types and rounding as gross.
       if(isSundayOrHoliday(date)){
         sundayHolidayMinutes+=minutes;
-        addTime(b.special,seg.kind,qty,h,pick);
+        addTime(b.special,seg.kind,minutes,h,pick);
       }
       let extra=0;
       for(const {rule,rate} of pick.chosen){
         extra+=rate;
-        detail.push({date,name:rule.name,minutes,rate,amount:money(qty*rate),source:rule.source});
+        detail.push({date,name:rule.name,minutes,rate,amount:settle(minutes*ore(rate)),source:rule.source});
       }
       timeline.push({date,start:clockLabel(from),end:clockLabel(to),minutes,kind:seg.kind,base:h,ot:pick.ot,extra,
-        amount:money(qty*(h+pick.ot+extra)),rules:pick.chosen.map(x=>x.rule.name),profiles:job.applied?.map(x=>x.name)||[]});
+        amount:settle(minutes*ore(h+pick.ot+extra)),rules:pick.chosen.map(x=>x.rule.name),profiles:job.applied?.map(x=>x.name)||[]});
+    }
+  }
+  if(lowRateMinutes)warn('LOW_TOTAL_RATE',lowRateMinutes,'En fuld overarbejdssats er lavere end normaltimelønnen. Er beløbene tillæg, skal jobbet bruge tillæg oven i timeløn.');
+  let minimumHours=0;
+  for(const {rule,date,hours} of adjustments){
+    if(rule.type==='day')once(rule,date,rule.value);
+    else{
+      minimumHours+=hours;
+      detail.push({date:normalDate,name:rule.name,minutes:hours*60,amount:money(hours*(profile.hourlyRate||0)),source:rule.source});
     }
   }
   if(profile.overtimeRule!=='atlFixed'){
@@ -399,17 +504,8 @@ export function payment(entry,contract,c,normalDate,daily){
   }
   const guarantee=c.guaranteeHours||0,otherBase=absence?c.baseHours:guarantee;
   if(otherBase&&!profile.hourlyRate)missingRate('hourlyRate',otherBase*60);
-  regularDate.basePay+=otherBase*(profile.hourlyRate||0);
-  const minKey=contract.id+'/'+normalDate;
-  const separate=minimumRule?.when==='callout';
-  const credited=daily.minimumPaid.get(minKey)||0;
-  const minimumHours=Math.max(0,minimum-(separate?c.actualHours+guarantee:daily.hours+credited));
-  if(minimumHours)daily.minimumPaid.set(minKey,credited+minimumHours);
-  if(minimumHours){
-    if(!profile.hourlyRate)missingRate('hourlyRate',minimumHours*60);
-    regularDate.basePay+=minimumHours*(profile.hourlyRate||0);
-    detail.push({date:normalDate,name:minimumRule.name,minutes:minimumHours*60,amount:money(minimumHours*profile.hourlyRate),source:minimumRule.source});
-  }
+  if(minimumHours&&!profile.hourlyRate)missingRate('hourlyRate',minimumHours*60);
+  regularDate.basePay+=(otherBase+minimumHours)*60*ore(profile.hourlyRate||0);
   if(profile.shIncluded&&profile.shPercent)warn('SH_ALREADY_INCLUDED',0,'SH er allerede indeholdt i frivalg. Ingen særskilt optjening.');
   for(const [field,minutes] of missingMinutes)daily.report?.('MISSING_WAGE_RATE',minutes,field);
   const result={};

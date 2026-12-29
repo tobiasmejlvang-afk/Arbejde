@@ -72,9 +72,39 @@ export function migrateState(input) {
 // recent explicit replacement, including an unreadable workspace if necessary.
 export const snapshotKeys = key => ({
   migration: key + '.before-3.5.3',
+  fallback: key + '.before-3.5.3.recovery',
   restore: key + '.before-restore',
   conflict: key + '.before-cloud-replacement'
 });
+
+// Do not authorize unscoped legacy blobs on the strength of a parseable,
+// but incomplete or malformed, snapshot. Locally preserved opaque entry
+// fields are admissible under exactly the same rules as on first load.
+export function validSnapshot(raw) {
+  if(typeof raw!=='string')return false;
+  try{
+    const data=JSON.parse(raw);
+    return originalDocument(data,data).ok;
+  }catch{return false;}
+}
+
+function storeSnapshot(storage,slot,raw) {
+  storage.setItem(slot,raw);
+  if(storage.getItem(slot)!==raw)throw Error('Sikkerhedskopien kunne ikke bekræftes.');
+}
+
+// An invalid original is kept for diagnosis. Require a second immutable
+// safety copy before editing anything, even for deferred v1 workspaces.
+export function ensureOriginal(storage,key,raw){
+  if(raw===null)return;
+  const slots=snapshotKeys(key);
+  const primary=storage.getItem(slots.migration);
+  if(primary===null)return storeSnapshot(storage,slots.migration,raw);
+  if(primary===raw||validSnapshot(primary))return;
+  const alternate=storage.getItem(slots.fallback);
+  if(alternate===null)return storeSnapshot(storage,slots.fallback,raw);
+  if(alternate!==raw&&!validSnapshot(alternate))throw Error('Begge før-kopier er ulæselige.');
+}
 
 export function snapshotBeforeWrite(storage, key, raw, migration) {
   if (raw === null) return;
@@ -84,9 +114,11 @@ export function snapshotBeforeWrite(storage, key, raw, migration) {
   if (migration && old !== null) {
     // A previous attempt may have completed only the backup step. An older
     // tab might also have changed the workspace since that attempt.
-    if (!validateState(JSON.parse(old)).ok) throw Error('Den tidligere før-kopi kunne ikke kontrolleres.');
+    if (!validSnapshot(old)) {
+      ensureOriginal(storage,key,raw);
+      if(storage.getItem(snapshotKeys(key).fallback)===raw)return;
+    }
     return snapshotBeforeWrite(storage, key, raw, false);
   }
-  storage.setItem(slot, raw);
-  if (storage.getItem(slot) !== raw) throw Error('Sikkerhedskopien kunne ikke bekræftes.');
+  storeSnapshot(storage,slot,raw);
 }

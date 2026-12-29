@@ -106,7 +106,8 @@ function describe(row, code, minutes, subject) {
         question:'Hvordan skal ' + (minutes === 1 ? 'det ene minut' : 'de ' + amount(minutes)) + ' fordeles på sats 1 og sats 2?'};
     case 'REST_DAY_RATE_UNDEFINED':
       return {...allocate,title:'Sats på fridag',
-        reason:'Arbejdet tæller som overarbejde. Der er ikke valgt en aftalt fordeling på fridage.',
+        reason:'Arbejdet tæller som overarbejde. Der er ikke valgt en aftalt fordeling på fridage.'+
+          (cleanMinutes(row.overtimeHours*60)>minutes?' Ved manuel fordeling skal du medregne de '+amount(cleanMinutes(row.overtimeHours*60-minutes))+' på sats 2 fra kalenderen.':''),
         question:'Hvordan skal ' + amount(minutes) + ' fordeles på sats 1 og sats 2?'};
     case 'MANUAL_OVERTIME_DIFFERENCE':
       return {...allocate,title:'Manuel fordeling af overarbejde',provisional:false,
@@ -130,6 +131,10 @@ function describe(row, code, minutes, subject) {
       return {scope:'job',field:'overtimeRateType',title:'Lav overarbejdssats',action:'Ret sats',
         reason:'Den samlede sats er lavere end grundlønnen.',
         question:'Er beløbet et tillæg eller den samlede timeløn?'};
+    case 'UNKNOWN_PREMIUM_BREAK':
+      return {field:'breakStart',title:'Pausens placering',action:'Ret pause',
+        reason:'Uden tidspunktet for pausen kan tillæg eller minimumsbetaling være beregnet forkert.',
+        question:'Hvornår begyndte pausen på ' + amount(minutes) + '?'};
     case 'UNKNOWN_BREAK_TIME':
     case 'UNKNOWN_MIDNIGHT_BREAK':
       return {field:'breakStart',title:'Pausens placering',action:'Ret pause',
@@ -168,6 +173,20 @@ function describe(row, code, minutes, subject) {
   }
 }
 
+// Receipts only acknowledge a warning. A provisional estimate stays provisional.
+export function needsPayrollReview(row) {
+  if (row.rateMissing || row.overtimeTier2Clamped || row.overtimeWarnings?.length ||
+      row.overtimeAllocationMode === 'needsReview') return true;
+  if (calculationFacts(row)) return findings(row).length > 0;
+  // Lightweight views may receive a copied row without private calculation facts.
+  const e = row.entry;
+  if (e?.type !== 'work') return false;
+  const minutes = cleanMinutes(row.overtimeHours * 60);
+  return manual(e)
+    ? !Number.isInteger(e.overtimeTier2Minutes) || e.overtimeTier2Minutes < 0 || e.overtimeTier2Minutes > minutes
+    : minutes > 0 && row.job?.overtimeRule === 'manual';
+}
+
 export function reviewIssues(state,calcs) {
   // A cloned or partial row collection has lost its private metadata.
   // Restore it once for the whole data set, never once per card.
@@ -192,7 +211,7 @@ export function reviewIssues(state,calcs) {
         !facts.some(f => f.issueCode === 'INVALID_MANUAL_OVERTIME') && Number.isFinite(row.grossPay);
       const fingerprint = digest([signature,issueKey,minutes,ruleVersion]);
       const provisional = copy.provisional !== false || facts.length > 1;
-      issues.set(issueKey,{scope:'entry',...copy,provisional,issueCode,issueKey,entryId,jobId,date,normalDate,
+      issues.set(issueKey,{scope:'entry',type:row.entry.type,...copy,provisional,issueCode,issueKey,entryId,jobId,date,normalDate,
         minutes,severity,canApprove,fingerprint,ruleVersion});
     }
   }

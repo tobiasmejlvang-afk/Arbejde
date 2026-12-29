@@ -1,4 +1,14 @@
-# Arbejde · Tid & Løn 3.5.6
+# Arbejde · Tid & Løn 3.5.7
+
+## Når noget ikke kan gemmes
+
+Hvis en sletning mislykkes, bevarer appen oplysningerne. Kontrollér lagerplads og andre åbne faner, før du prøver igen. Hvis timeren kun ligger i hukommelsen, skal du holde fanen åben og sikre tiderne. Vend tilbage til samme arbejdsrum ved ufrivilligt kontoskift.
+
+Under **Kontrolcenter** kan du ved behov bekræfte **Gendan kontrolstatus**. Den beskadigede historik gemmes separat, før kontrollen starter forfra. Det kræver ledig plads. Se [vejledningen til gendannelse](MIGRATION-3.5.7.md).
+
+Vælg din egen chauffør eller vogn ved brug af fælles planer. En flyttet eller slettet plan kræver fornyet kontrol, når du stopper timeren. En vagt på samme dag som en anden plan skal tilknyttes den rigtige plan.
+
+Hvis perioderne på to lønsedler overlapper, viser appen hver lønseddel for sig. Undersøg, om den ene er en korrektion. Ved foreløbig overtid bør du kontrollere satsfordelingen, selv når beløbene er ens.
 
 ## Når en vagt kræver kontrol
 

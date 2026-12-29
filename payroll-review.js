@@ -1,4 +1,5 @@
-import {plansForDate,entriesForPlan} from './daily-tools.js';
+import {needsPayrollReview} from './review-issues.js';
+import {plansForDate,entriesForPlan,planSchedule} from './daily-tools.js';
 import {addDays,weekStart,calculateAll,validateEntry,summarize,todayISO,defaultJob,interval,clockChange,workDate} from './domain.js';
 import {classifyDay} from './calendar.js';
 import {checkFields,accounts,payCalendar,effectiveJob} from './payroll.js';
@@ -27,21 +28,30 @@ export function reconcileSlip(rows,slip,job){
     return {field,name,expected:value,actual:slip[field],delta:round(slip[field]-value)};
   });
   return {slip,lines,corrections,delta:round(slip.grossPay-expected.grossPay),netPay:slip.netPay,
-    incomplete:sum.rateMissing||!!sum.overtimeReviewEntries||!actual.length};
+    incomplete:!actual.length||actual.some(needsPayrollReview)};
 }
-// A correction may have its own payday. Avoid comparing the whole period twice.
-export function reconcileHistory(rows,slips,job){
-  const sorted=slips.filter(s=>s.jobId===job.id).sort((a,b)=>a.periodStart.localeCompare(b.periodStart));
-  const result=[];
-  let end='';
-  for(let index=0;index<sorted.length;index++){
-    const s=sorted[index],next=sorted[index+1];
-    const overlap=s.periodStart<=end||Boolean(next&&next.periodStart<=s.periodEnd);
-    if(overlap)result.push({slip:s,delta:null,manual:true,incomplete:true,corrections:[],lines:[],netPay:s.netPay});
-    else result.push(reconcileSlip(rows,s,job));
-    if(s.periodEnd>end)end=s.periodEnd;
+// Include both sides of each overlap, including nested periods and corrections
+// paid later. Separate contracts may legitimately cover the same calendar days.
+export function overlappingSlips(slips) {
+  const overlap = new Set(), latest = new Map();
+  for (const slip of [...slips].sort((a,b)=>a.periodStart.localeCompare(b.periodStart))) {
+    const previous = latest.get(slip.jobId);
+    if (previous && slip.periodStart <= previous.periodEnd) {
+      overlap.add(previous);
+      overlap.add(slip);
+    }
+    if (!previous || slip.periodEnd > previous.periodEnd) latest.set(slip.jobId,slip);
   }
-  return result.reverse();
+  return overlap;
+}
+
+export function reconcileHistory(rows,slips,job){
+  const selected=slips.filter(s=>s.jobId===job.id);
+  const overlap=overlappingSlips(selected);
+  return selected.sort((a,b)=>a.periodStart.localeCompare(b.periodStart)).reverse().map(s=>
+    overlap.has(s)
+      ? {slip:s,delta:null,manual:true,incomplete:true,corrections:[],lines:[],netPay:s.netPay}
+      : reconcileSlip(rows,s,job));
 }
 // Only unambiguous single-value labels. Nothing here infers a rate, date or code.
 export function readSlip(text){
@@ -77,7 +87,17 @@ export function simulate(job,options){
   const state={jobs:[contract],plans:[],entries:[]};
   const start=weekStart(from);
   if(addDays(start,previous)>from)throw Error('Der er færre tidligere dage i denne uge.');
-  for(let i=0;i<previous;i++)state.entries.push(sample(contract,addDays(start,i),{scheme:shift.scheme||contract.scheme,end:'07:00'}));
+  if (previous) {
+    // Let the same engine decide which dates consume a normal day. A holiday
+    // such as Easter Monday must not silently reduce the selected day count.
+    const candidates=[];
+    for (let d=start; d<from; d=addDays(d,1))
+      candidates.push(sample(contract,d,{scheme:shift.scheme||contract.scheme,end:'07:00'}));
+    const eligible=calculateAll({...state,entries:candidates})
+      .filter(row=>row.dayIndex!=null && row.nominalHours>0);
+    if (eligible.length<previous) throw Error('Der er færre tidligere arbejdsdage i denne uge, når fridage og helligdage er trukket fra.');
+    state.entries=eligible.slice(0,previous).map(row=>row.entry);
+  }
   for(let d=from;d<=to;d=addDays(d,1)){
     const e=sample(contract,d,shift);
     if(!Object.hasOwn(e,'dstMinutes'))e.dstMinutes=forecastAdjustment(e);
@@ -91,7 +111,7 @@ export function simulate(job,options){
 }
 export function planForecast(state,job,from,to){
   const items=[],entries=state.entries.filter(e=>e.jobId===job.id&&e.date>=addDays(weekStart(from),-1)&&e.date<=addDays(to,1));
-  const working={jobs:[job],entries:[...entries],plans:state.plans};
+  const working={jobs:[job],entries:[...entries],plans:state.plans,settings:state.settings};
   const personal={...state,settings:state.settings||{},entries};
   // Earlier planned shifts consume normal days, even outside the selected report.
   for(let d=weekStart(from);d<=to;d=addDays(d,1)){
@@ -113,11 +133,8 @@ export function planForecast(state,job,from,to){
       item.plannedMinutes+=dstMinutes;
       if(uncertain){item.problem='Registrering samme dag uden entydig plantilknytning.';continue;}
       if(actual.length)continue;
-      // Opening a timed ATL plan preselects its agreed hours. Separate plans
-      // for one workday cannot each define a different normal interval.
-      const fixed=profile.overtimeRule==='atlFixed'&&plans.length===1;
       const e=sample(job,d,{dstMinutes,id:'forecast-'+plan.id+'-'+d,scheme:item.scheme,start:plan.start,end:plan.end,breakMinutes:plan.breakMinutes||0,
-        ...(fixed?{overtimeBasis:'fixedSchedule',normalDate:d,normalStart:plan.start,normalEnd:plan.end}:{})});
+        ...planSchedule(profile,d,plan,plans)});
       const errors=validateEntry(e,working);
       if(errors.length){item.problem=errors[0];continue;}
       working.entries.push(e);item.id=e.id;
@@ -153,7 +170,7 @@ export function advice(rows,job,plans,slips,today=todayISO(),allRows=rows){
     const e=r.entry,d=e.date;
     const warn=t=>add(d,t,e.id);
     if(r.rateMissing)warn('En anvendt lønsats mangler.');
-    if(r.overtimeHours&&r.job.overtimeRule==='manual'&&!Object.hasOwn(e,'overtimeTier2Minutes'))warn('Kontrollér overarbejdets fordeling.');
+    if(!r.rateMissing&&!r.overtimeWarnings.length&&needsPayrollReview(r))warn('Kontrollér overarbejdets fordeling.');
     if(e.overtimeMode==='manual'||(!e.overtimeMode&&Object.hasOwn(e,'overtimeTier2Minutes')))warn('Manuel satsfordeling er aktiv.');
     for(const msg of r.overtimeWarnings)warn(msg);
     if(r.actualHours>14)warn('Vagten overstiger 14 timer.');
@@ -185,7 +202,7 @@ export function retroAudit(state,job,key,id){
   const until=addDays(item.approvedOn,-1);
   const related=state.entries.filter(e=>e.jobId===job.id&&e.date>=addDays(weekStart(item.from),-1)&&e.date<=addDays(until,1));
   const baseline={...job,payroll:{...job.payroll,[key]:job.payroll[key].filter(r=>r!==item)}};
-  const calc=j=>calculateAll({jobs:[j],plans:state.plans,entries:related}).filter(r=>r.entry.date<=until);
+  const calc=j=>calculateAll({jobs:[j],plans:state.plans,entries:related,settings:state.settings}).filter(r=>r.entry.date<=until);
   const prior=calc(baseline),after=calc(job);
   const lines=after.flatMap((r,i)=>{
     const old=prior[i];

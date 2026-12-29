@@ -22,6 +22,9 @@ const transitions={
 const manual=['approve','seen','defer','reopen'];
 const basis=['issueKey','issueCode','entryId','jobId','date','normalDate','severity','fingerprint','ruleVersion','canApprove','provisional'];
 const eventKeys=[...basis,'reviewId','title','issueReason','eventId','parents','epoch','at','action','from','to','reason','note','until'];
+// Existing 3.5.6 events have no type. Keep their original shape on merge.
+const typedEventKeys=[...eventKeys,'type'];
+const entryTypes=new Set(['work','off','holiday','freeHoliday','sick','absence']);
 const docKeys=['format','version','workspaceKey','invalidations','events'];
 function check(condition,message=INVALID){
   if(!condition)throw Object.assign(new Error(message),{reviewError:true});
@@ -99,6 +102,7 @@ function validateBasis(item){
 function metadata(issue){
   // Explicit allow-list. Never copy an entry, source note, image or raw calculation.
   const item=Object.fromEntries(basis.map(k=>[k,issue[k]]));
+  if (entryTypes.has(issue.type)) item.type=issue.type;
   item.canApprove=issue.canApprove===true;
   item.provisional=issue.provisional===true;
   validateBasis(item);
@@ -111,7 +115,7 @@ function selectEvent(heads){
   return heads.find(e=>e.to!=='open')||heads[0];
 }
 function validateEvent(e,events,invalidations){
-  check(shape(e,eventKeys)&&validId(e.eventId)&&!events.has(e.eventId)&&sortedIds(e.parents));
+  check((shape(e,eventKeys)||(shape(e,typedEventKeys)&&entryTypes.has(e.type)))&&validId(e.eventId)&&!events.has(e.eventId)&&sortedIds(e.parents));
   validateBasis(e);
   check(e.reviewId==='review:'+e.issueKey&&string(e.title,2048)&&string(e.issueReason,8192));
   check(string(e.reason,2048)&&string(e.note,2000,0)&&utc(e.at));
@@ -142,7 +146,7 @@ function merge(doc,other){
   doc.invalidations=[...new Set([...doc.invalidations,...other.invalidations])].sort();
   for(const e of other.events){
     const prior=known.get(e.eventId);
-    if(prior)check(eventKeys.every(k=>JSON.stringify(prior[k])===JSON.stringify(e[k])),'To forskellige hændelser har samme ID. Kopien kan ikke flettes.');
+    if(prior)check(typedEventKeys.every(k=>JSON.stringify(prior[k])===JSON.stringify(e[k])),'To forskellige hændelser har samme ID. Kopien kan ikke flettes.');
     else doc.events.push(e);
   }
 }
@@ -173,10 +177,16 @@ function fail(error){
   return {ok:false,error:error?.reviewError?error.message:UNAVAILABLE,pendingReplace:error?.message===PENDING,issues:[],history:[],checkedAt:null,nextDue:null};
 }
 
-export function createReviewStore({storage,workspaceKey,isCurrent=()=>true,getIssues,now=Date.now}){
+export function createReviewStore({storage,workspaceKey,isCurrent=()=>true,sourceCurrent=isCurrent,getIssues,now=Date.now}){
   const key=FORMAT+'.v'+VERSION+':'+workspaceKey;
   const pendingKey=FORMAT+'.replace.v'+VERSION+':'+workspaceKey;
-  let ownedToken=null;
+  let ownedToken=null, previousGuard=null;
+  function archive(slot,raw,token){
+    const backup=slot+'.damaged.'+token;
+    const prior=storage.getItem(backup);
+    if(prior===null)storage.setItem(backup,raw);
+    check(storage.getItem(backup)===raw,UNAVAILABLE);
+  }
   function pending(){
     const token=storage.getItem(pendingKey);
     check(token===null||token===''||validId(token),PENDING);
@@ -185,15 +195,19 @@ export function createReviewStore({storage,workspaceKey,isCurrent=()=>true,getIs
   // The source and review documents cannot be written in one localStorage
   // transaction. Persist a guard before replacement. Never display approvals
   // again until the corresponding invalidation is durable.
-  function prepareReplace(){
+  function prepareReplace({recover=false}={}){
     try{
       check(string(workspaceKey,2048),UNAVAILABLE);
-      check(!pending(),PENDING);
-      if(storage.getItem(key)===null)return {ok:true,token:null};
+      const prior=storage.getItem(pendingKey)||null;
+      check(!prior||recover,PENDING);
+      check(sourceCurrent(),STALE);
+      if(!prior&&storage.getItem(key)===null)return {ok:true,token:null};
       const token=uid();
+      if(prior&&!validId(prior))archive(pendingKey,prior,token);
+      check(sourceCurrent()&&(storage.getItem(pendingKey)||null)===prior,STALE);
       storage.setItem(pendingKey,token);
       check(pending()===token,PENDING);
-      ownedToken=token;
+      ownedToken=token;previousGuard=prior;
       return {ok:true,token};
     }catch(error){return fail(error);}
   }
@@ -202,23 +216,29 @@ export function createReviewStore({storage,workspaceKey,isCurrent=()=>true,getIs
     if(storage.removeItem)storage.removeItem(pendingKey);
     else storage.setItem(pendingKey,'');
     check(!pending(),PENDING);
-    ownedToken=null;
+    ownedToken=previousGuard=null;
   }
   function cancelReplace(token){
     try{
       if(token===null)return {ok:true};
-      check(token&&token===ownedToken&&isCurrent(),PENDING);
-      clearPending(token);
+      // The persisted bytes can be unchanged even while the workspace is
+      // unreadable. Cancelling our own marker needs no access to approvals.
+      check(token&&token===ownedToken&&sourceCurrent()&&pending()===token,PENDING);
+      if(previousGuard){
+        storage.setItem(pendingKey,previousGuard);
+        check(storage.getItem(pendingKey)===previousGuard,PENDING);
+        ownedToken=previousGuard=null;
+      }else clearPending(token);
       return {ok:true};
     }catch(error){return fail(error);}
   }
-  function read(){
+  function read(raw=storage.getItem(key)){
     check(string(workspaceKey,2048),UNAVAILABLE);
-    const raw=storage.getItem(key);
     if(raw===null)return {raw,doc:empty(workspaceKey)};
     check(typeof raw==='string');
     let doc;
     try{doc=JSON.parse(raw);}catch{check(false);}
+    check(doc&&typeof doc==='object'&&Array.isArray(doc.events)&&doc.events.every(e=>e&&typeof e==='object'));
     return {raw,doc:validateDocument(doc,workspaceKey)};
   }
   function run(opts){
@@ -228,7 +248,17 @@ export function createReviewStore({storage,workspaceKey,isCurrent=()=>true,getIs
       check(!guard||opts.invalidate,PENDING);
       if(opts.token!==undefined)check(opts.token===guard,STALE);
       check(isCurrent(),STALE);
-      const {raw,doc}=read();
+      const raw=storage.getItem(key);
+      let doc;
+      try{({doc}=read(raw));}
+      catch(error){
+        // Only a confirmed recovery may replace unreadable history. Never
+        // assume that a failed storage read means the journal was empty.
+        if(!opts.recover||!opts.invalidate||!guard||!error?.reviewError)throw error;
+        check(typeof raw==='string'&&storage.getItem(key)===raw&&pending()===guard&&isCurrent(),STALE);
+        archive(key,raw,guard);
+        doc=empty(workspaceKey);
+      }
       const count=doc.events.length, epochCount=doc.invalidations.length;
       if(opts.merge)merge(doc,validateDocument(opts.merge,workspaceKey));
       if(opts.invalidate&&!doc.invalidations.includes(guard))doc.invalidations=[...doc.invalidations,guard||uid()].sort();
@@ -303,7 +333,12 @@ export function createReviewStore({storage,workspaceKey,isCurrent=()=>true,getIs
       });
       const history=doc.events.reverse().sort((a,b)=>a.at===b.at?0:a.at>b.at?-1:1);
       return {ok:true,error:'',issues,history,nextDue,checkedAt:at};
-    }catch(error){return guard?{...fail(error),pendingReplace:true,pendingToken:guard}:fail(error);}
+    }catch(error){
+      const failed=fail(error);
+      if(guard)return {...failed,pendingReplace:true,pendingToken:guard};
+      if(error?.reviewError&&(error.message===PENDING||error.message===INVALID||error.message==='Kontrolkopien tilhører et andet arbejdsrum.'))failed.repairable=true;
+      return failed;
+    }
   }
   function restoreBackup(backup){
     try{
@@ -316,7 +351,18 @@ export function createReviewStore({storage,workspaceKey,isCurrent=()=>true,getIs
     key,pendingKey,prepareReplace,cancelReplace,
     scan:issues=>run({scan:true,issues}),
     act:(action,issue,{note='',until}={})=>run({act:true,action,selected:Array.isArray(issue)?issue:[issue],note,until}),
-    invalidate:(reason=transitions.invalidate[1],token)=>run({invalidate:reason||transitions.invalidate[1],token}),
+    invalidate:(reason=transitions.invalidate[1],token,{recover=false}={})=>run({invalidate:reason||transitions.invalidate[1],token,recover}),
+    prepareRepair(){
+      const marker=storage.getItem(pendingKey),raw=storage.getItem(key);
+      return ()=>{
+        try{
+          check(isCurrent()&&storage.getItem(pendingKey)===marker&&storage.getItem(key)===raw,STALE);
+          const guard=prepareReplace({recover:true});
+          if(!guard.ok)return guard;
+          return run({invalidate:transitions.invalidate[1],token:guard.token,recover:true});
+        }catch(error){return fail(error);}
+      };
+    },
     exportBackup(){check(!pending(),PENDING);return read().doc;},
     restoreBackup,
     mergeEvent(raw){

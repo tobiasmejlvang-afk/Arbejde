@@ -5,7 +5,11 @@ export function createTimerController({key=TIMER_KEY,onChange=()=>{},onError=()=
   function load(){
     try{
       const raw=localStorage.getItem(key);
-      if(dirty&&raw===observedRaw){blocked=false;return;}
+      if(dirty){
+        blocked=raw!==observedRaw;
+        if(blocked)onError('Timeren er ændret i en anden fane. Din lokale timer er stadig i hukommelsen.');
+        return;
+      }
       observedRaw=raw;dirty=false;blocked=false;
       if(!raw){current=null;return;}
       const result=validateTimer(JSON.parse(raw));
@@ -13,13 +17,23 @@ export function createTimerController({key=TIMER_KEY,onChange=()=>{},onError=()=
       current=result.timer;
     }catch{if(!dirty)current=null;blocked=true;onError('Den gemte timer kunne ikke læses. Kontrollér browserens lager, og brug manuel registrering.');}
   }
+  function persistPending(){
+    if(!dirty)return true;
+    try{
+      if(localStorage.getItem(key)!==observedRaw)return false;
+      const next=current?JSON.stringify(current):null;
+      if(next===null)localStorage.removeItem(key);else localStorage.setItem(key,next);
+      if(localStorage.getItem(key)!==next)return false;
+      observedRaw=next;dirty=false;blocked=false;
+      return true;
+    }catch{return false;}
+  }
   function store(timer){
     let raw;
     try{raw=localStorage.getItem(key);}catch{blocked=true;onError('Timerens lager kunne ikke kontrolleres. Ændringen blev ikke skrevet.');throw Error('Timerens lager kunne ikke læses. Prøv igen, eller registrér manuelt.');}
     if(raw!==observedRaw){load();onChange();throw Error('Timeren er ændret i en anden fane. Kontrollér den aktuelle arbejdsdag.');}
     current=timer;dirty=true;
-    try{const raw=timer?JSON.stringify(timer):null;if(raw)localStorage.setItem(key,raw);else localStorage.removeItem(key);observedRaw=raw;dirty=false;blocked=false;}
-    catch{onError('Timerændringen er kun i hukommelsen. Registrér arbejdsdagen, før du lukker appen.');}
+    if(!persistPending())onError('Timerændringen er kun i hukommelsen. Registrér arbejdsdagen, før du lukker appen.');
     onChange();return snapshot();
   }
   function fresh(expectedId){
@@ -44,7 +58,8 @@ export function createTimerController({key=TIMER_KEY,onChange=()=>{},onError=()=
   const onStorage=event=>{if(event.key===key||event.key===null){load();onChange();}};
   if(typeof window!=='undefined')window.addEventListener('storage',onStorage);
   return {
-    snapshot,
+    snapshot,persistPending,get unsaved(){return dirty;},
+    reconnect(){if(typeof window!=='undefined')window.addEventListener('storage',onStorage);},
     onEstimate(callback){estimate=callback;estimatedMinute=undefined;},
     start(meta){fresh();if(current)throw Error('Der er allerede en arbejdsdag i timeren. Afslut den først.');return store(startTimer(meta));},
     pause(){return store(pauseTimer(fresh(current?.id)));},resume(){return store(resumeTimer(fresh(current?.id)));},stop(){return store(stopTimer(fresh(current?.id)));},

@@ -70,9 +70,9 @@ function card(i,r,expanded,id){
  ${!approved&&!deferred&&!critical?btn('defer',icon('clock',17)+' Gennemgå senere','rv-later',attrs):''}
  </div>`:''}</div></article>`;
 }
-function historyCard(h){
+function historyCard(h,types){
  return `<article class="rv-history"><b>${esc(names[h.action]||h.action)} · ${esc(h.title||h.issueCode)}</b>
- <p>${dateText(h.normalDate||h.date)} · ${esc(codes[h.from]||h.from||'Ny')} → ${esc(codes[h.to]||h.to)}</p>
+ <p>${esc(types[h.type]||'Type ikke gemt')} · ${dateText(h.normalDate||h.date)} · ${esc(codes[h.from]||h.from||'Ny')} → ${esc(codes[h.to]||h.to)}</p>
  <p>${esc(h.reason||h.issueReason)}${h.note?' · '+esc(h.note):''}</p>
  <small>${stamp(h.at)}${h.until?' · Frist '+stamp(h.until):''}</small></article>`;
 }
@@ -105,7 +105,7 @@ function consequence(i,row){
  <b>${row.rateMissing?'Nødvendig lønsats mangler':(i.provisional?'Foreløbig brutto':'Brutto')+' · '+money(row.grossPay)}</b></div>`;
 }
 const unavailable=error=>({ok:false,issues:[],history:[],error:error||'Kontrolstatus kunne ikke indlæses.'});
-export function createReviewUI({getContext,workspace,storage,available,openJob,onRule,fail}){
+export function createReviewUI({getContext,workspace,storage,available,sourceCurrent=available,openJob,onRule,fail}){
  let store,key,report,counts,controlError='',byKey,rows,jobs,expiry;
  let group='',sourceDetails=[],sourceView='',sourceControls=[];
  let tab='active',filters=initialFilters(),openKey=null,expanded=false,origin='overblik',scroll=0,originFocus='',nextFocus='',returning=false;
@@ -119,6 +119,7 @@ export function createReviewUI({getContext,workspace,storage,available,openJob,o
    key=current;controlError='';reset();
    store=createReviewStore({storage:getContext().isDemo?mem:storage,workspaceKey:key,
      isCurrent:()=>current===workspace()&&available(),
+     sourceCurrent:()=>current===workspace()&&sourceCurrent(),
      getIssues:()=>{const {state}=getContext();return reviewIssues(state,calculateAll(state))}});
  }
  function refresh(){
@@ -165,9 +166,9 @@ export function createReviewUI({getContext,workspace,storage,available,openJob,o
    return filterReview(items,filters,rows,jobs,tab==='history');
  }
  function center(){
-   const c=counts,back=btn('back',icon('back',17)+esc(({overblik:'Overblik',daglig:'Arbejdstid',loen:'Løn',arbejde:'Registreringer',kalender:'Kalender',indstillinger:'Indstillinger'})[origin]||'Tilbage'),'rv-back');
+   const ctx=getContext(),c=counts,back=btn('back',icon('back',17)+esc(({overblik:'Overblik',daglig:'Arbejdstid',loen:'Løn',arbejde:'Registreringer',kalender:'Kalender',indstillinger:'Indstillinger'})[origin]||'Tilbage'),'rv-back');
    const head=`${back}<h1><span>${icon('shield',35)}</span>Kontrolcenter</h1>`;
-   if(!report.ok)return `<section class="rv-center">${head}<p role="alert">Kontrol utilgængelig · ${esc(report.error)}</p>${report.pendingReplace?btn('finish','Gennemgå afbrudt erstatning'):btn('run','Kør ny kontrol')}</section>`;
+   if(!report.ok)return `<section class="rv-center">${head}<p role="alert">Kontrol utilgængelig · ${esc(report.error)}</p>${report.repairable?btn('repair','Gendan kontrolstatus'):report.pendingReplace?btn('finish','Gennemgå afbrudt erstatning'):btn('run','Kør ny kontrol')}</section>`;
    const items=shown();
    if(tab!=='history'&&openKey!==''&&!items.some(i=>i.issueKey===openKey))openKey=items[0]?.issueKey??null;
    const tabs={active:'Til kontrol',approved:'Godkendte',history:'Historik'};
@@ -181,7 +182,7 @@ export function createReviewUI({getContext,workspace,storage,available,openJob,o
    <div class="rv-tools"><div role="tablist" aria-label="Kontrolcenter">${Object.entries(tabs).map(([k,label])=>btn('tab',label,'',`data-tab="${k}" id="rv-tab-${k}" role="tab" aria-controls="rv-list" aria-selected="${k===tab}" tabindex="${k===tab?0:-1}"`)).join('')}</div>
    ${btn('filter',icon('filter',19),'rv-filter','aria-label="Filtre og handlinger"')}</div>
    ${custom?btn('clear','Ryd filtre · '+items.length+' vist','rv-clear'):''}
-   <div id="rv-list" role="tabpanel" aria-labelledby="rv-tab-${tab}">${items.map((i,n)=>tab==='history'?historyCard(i):card(i,rows.get(i.entryId),openKey===i.issueKey,n)).join('')||`<p class="rv-empty">${custom?'Ingen resultater.':tab==='history'?'Ingen kontrolhistorik endnu.':tab==='approved'?'Ingen godkendte problemer.':report.issues.some(i=>i.status==='deferred')?'Ingen aktive problemer. Der er udskudte kontroller.':'Ingen aktive problemer.'}</p>`}</div>
+   <div id="rv-list" role="tabpanel" aria-labelledby="rv-tab-${tab}">${items.map((i,n)=>tab==='history'?historyCard(i,ctx.types):card(i,rows.get(i.entryId),openKey===i.issueKey,n)).join('')||`<p class="rv-empty">${custom?'Ingen resultater.':tab==='history'?'Ingen kontrolhistorik endnu.':tab==='approved'?'Ingen godkendte problemer.':report.issues.some(i=>i.status==='deferred')?'Ingen aktive problemer. Der er udskudte kontroller.':'Ingen aktive problemer.'}</p>`}</div>
    ${tab==='active'&&filters.status==='active'&&report.issues.some(i=>i.status==='deferred')?btn('laterList',icon('clock')+'Vis udskudte kontroller','rv-shortcut'):''}</section>`;
  }
 
@@ -303,11 +304,22 @@ export function createReviewUI({getContext,workspace,storage,available,openJob,o
      case 'laterList':return navigateTo(null,true);
      case 'expand':expanded=!expanded;nextFocus='expand';break;
      case 'back':returning=true;return ctx.navigate(origin);
+     case 'repair':{
+       const target=store;
+       let repair;
+       try{repair=target.prepareRepair()}catch{return fail('Kontrolhistorikken kunne ikke læses. Prøv igen.')}
+       return ctx.showConfirm('Gendan kontrolstatus?','Beskadigede kontroldata gemmes separat før ny kontrol. Tidligere kvitteringer afsluttes. Arbejdsregistreringerne ændres ikke.',()=>{
+         if(target!==store)return fail('Kontrollen er ændret. Åbn den igen.');
+         const result=repair();
+         if(!result.ok)return fail(result.error);
+         controlError='';ctx.render();
+       });
+     }
      case 'finish':{
        const target=store,token=report.pendingToken;
-       return ctx.showConfirm('Afslut afbrudt erstatning','Tidligere kontrolkvitteringer afsluttes. Historikken bevares, og de aktuelle registreringer kontrolleres igen.',()=>{
+       return ctx.showConfirm('Afslut afbrudt erstatning','Tidligere kontrolkvitteringer afsluttes. Beskadiget historik gemmes separat. De aktuelle registreringer kontrolleres igen.',()=>{
        if(!token||target!==store)return fail('Kontrollen er ændret. Åbn den igen.');
-       const result=target.invalidate('Afslut afbrudt erstatning',token);
+       const result=target.invalidate('Afslut afbrudt erstatning',token,{recover:true});
        if(!result.ok)return fail(result.error);
        controlError='';ctx.render();
      });}
@@ -366,9 +378,9 @@ export function createReviewUI({getContext,workspace,storage,available,openJob,o
    }
  }
  return {refresh,banner,shortcut,center,bind,due,rememberSource,
-   prepareReplace(){ensure();return store.prepareReplace()},
+   prepareReplace(options){ensure();return store.prepareReplace(options)},
    cancelReplace(token){return store.cancelReplace(token)},
-   invalidate(reason,token){try{ensure();const result=store.invalidate(reason,token);controlError=result.error||''}catch{controlError='Tidligere kontrolstatus kunne ikke afsluttes.'}},
+   invalidate(reason,token,options){try{ensure();const result=store.invalidate(reason,token,options);controlError=result.error||''}catch{controlError='Tidligere kontrolstatus kunne ikke afsluttes.'}},
    changed(event){if(store&&event.key===store.pendingKey){if(!event.newValue)controlError='';getContext().render()}else if(store&&event.key===store.key){store.mergeEvent(event.newValue);getContext().render()}},
    get report(){return report}
  };

@@ -1,5 +1,7 @@
 # Kontrolstatus, historik og gendannelse
 
+Se også [versionsskift og lokale sikkerhedskopier i 3.5.7](MIGRATION-3.5.7.md). Den valgfri historiske registreringstype følger nye kontrolhændelser. Oprindelige hændelser uden type bevares.
+
 ## Hvor ligger data?
 
 Kontrolcenter bruger en selvstændig journal i browserens lokale lager. Hvert arbejdsrum har sin egen nøgle. Appens almindelige dokument, billeder, timer, offlinekø og eksisterende synkroniseringsoplysninger har fortsat deres egne lagre. Demovisning bruger hukommelsen.

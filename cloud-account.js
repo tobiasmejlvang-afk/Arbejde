@@ -25,7 +25,7 @@ function failure(error) {
   return 'Forbindelsen kunne ikke gennemføres. Kontrollér internetforbindelsen og prøv igen.';
 }
 
-export function createCloudAccount({switchWorkspace, readState, applyState, canApply, hasLocal, copyLocal, onSession, confirm, escape, storage, getStore}) {
+export function createCloudAccount({switchWorkspace, canSwitch=()=>true, readState, applyState, canApply, hasLocal, copyLocal, onSession, confirm, escape, storage, getStore}) {
   let client, engine, user, started = false, recovery = false, busy = false, notice = '', status = {state: 'idle'};
   let mode = connectionMode(location.href);
   let uploaded = new Set();
@@ -88,7 +88,7 @@ export function createCloudAccount({switchWorkspace, readState, applyState, canA
       const {id} = meta;
       if (known.has(id)) continue;
       if (user?.id !== accountId) throw Error('Arbejde: Kontoen blev ændret under synkronisering.');
-      const blob = await readPhoto(meta, workspace.key, () => workspace.snapshot('migration'));
+      const blob = await readPhoto(meta, workspace.key, () => workspace.photoOrigin());
       if (!blob) throw Error('Arbejde: En registrering henviser til et billede, som mangler på enheden. Åbn registreringen og tilføj billedet igen.');
       if (user?.id !== accountId) throw Error('Arbejde: Kontoen blev ændret under synkronisering.');
       const {error} = await client.storage.from(BUCKET).upload(pathFor(accountId, id), blob, {contentType: blob.type, upsert: false});
@@ -123,6 +123,7 @@ export function createCloudAccount({switchWorkspace, readState, applyState, canA
     if (!client) return showMessage('Login kunne ikke indlæses. Genindlæs appen og prøv igen.');
     const fields = new FormData(form);
     const action = event.submitter?.value || (recovery ? 'update' : 'login');
+    if(['login','signup'].includes(action)&&!canSwitch())return;
     const email = String(fields.get('email') || '').trim();
     const password = String(fields.get('password') || '');
     if (action !== 'update' && (!email || !form.elements.email.checkValidity())) return showMessage('Indtast din e-mailadresse.');
@@ -156,6 +157,7 @@ export function createCloudAccount({switchWorkspace, readState, applyState, canA
     if (!action || !client) return;
     if (action === 'sync') return engine?.sync();
     if (action === 'logout') {
+      if(!canSwitch())return;
       showMessage('');
       try {
         const {error} = await client.auth.signOut({scope: 'local'});

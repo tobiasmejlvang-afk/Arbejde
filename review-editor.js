@@ -1,6 +1,7 @@
 // The initial form is a view. It can contain defaults, translated labels,
 // disabled inputs and trimmed values which were never saved on the record.
 import {addDays, calculateAll, money, payPeriod, summarize, weekStart, workDate} from './domain.js';
+import {needsPayrollReview} from './review-issues.js';
 import {rateKeys} from './payroll.js';
 import {originalDocument} from './storage-migration.js';
 
@@ -169,14 +170,20 @@ export function compareDraft(state, calculations, {entry, job, entryId = entry?.
     }
   }
   return {before,after,periods:[...periods.values()].map(item => ({...item,
-    before:summarize(item.before),after:summarize(item.after)
+    before:reviewSummary(item.before),after:reviewSummary(item.after)
   }))};
+}
+
+function reviewSummary(rows) {
+  const sum = summarize(rows);
+  if (rows.some(needsPayrollReview)) sum.provisional = true;
+  return sum;
 }
 
 const minutes = hours => Math.round((hours || 0)*60);
 function amount(row) {
   if (row.rateMissing) return 'Lønsats mangler';
-  return money(row.grossPay) + (row.overtimeWarnings?.length || row.overtimeTier2Clamped ||
+  return money(row.grossPay) + (row.provisional || needsPayrollReview(row) ||
     row.overtimeReviewEntries || row.overtimeTier2ClampedEntries ? ' (foreløbig)' : '');
 }
 function details(row) {
@@ -210,7 +217,7 @@ export function focusIssue(form,issue) {
   if (!issue?.field) return;
   let control = form.elements.namedItem(issue.field);
   if (issue.field === 'overtimeTier2Minutes' && control?.disabled) control = form.elements.overtimeMode;
-  if (['normalStart','normalEnd'].includes(issue.field) && control?.disabled) control = form.elements.overtimeBasis;
+  if (['normalDate','normalStart','normalEnd'].includes(issue.field) && control?.disabled) control = form.elements.overtimeBasis;
   if (!control || control.disabled) return;
   const label = control.closest('label');
   label?.classList.add('entry-review-alert');

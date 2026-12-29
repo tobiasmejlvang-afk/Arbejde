@@ -16,7 +16,7 @@ import {createCloudAccount} from './cloud-account.js';
 import {bindEntryPhotos,copyWorkspacePhotos} from './photos.js';
 import {registerUpdates,cacheVersion} from './pwa-update.js';
 import {batchControls, batchFromForm, bindPauses, breakControls, showBatch, updateBatchControls, updatePauses} from './entry-batch.js';
-import {plansForDate,entryForPlan,renderTimerHeader,renderDaySummary,renderDailyTools} from './daily-tools.js';
+import {plansForDate,entryForPlan,plannedEntryPreset,timerDraft,renderTimerHeader,renderDaySummary,renderDailyTools} from './daily-tools.js';
 
 const KEY='arbejde.data.v1';
 const escape = value => String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -28,7 +28,7 @@ const wastes=['Mad','Rest','Pap/Papir','Plast','Glas','Metal','Haveaffald','Stor
 const nav=[['overblik','overview','Overblik'],['daglig','time','Arbejdstid'],['loen','pay','Løn'],['kalender','calendar','Kalender'],['arbejde','overview','Registreringer'],['opret','job','Opret'],['job','job','Job & kontrakt'],['fravaer','absence','Fravær'],['vogntur','vehicle','Vogn & kollegaer'],['ture','vehicle','Ture'],['affaldscentre','vehicle','Affaldscentre'],['statistik','statistics','Statistik'],['planimport','calendar','Importér vagtplan'],['eksport','export','Eksport'],['indstillinger','settings','Indstillinger'],['kontrolcenter','pay','Kontrolcenter']];
 let menuOpen=false,dataEpoch=0;
 let storageProblem='',state=emptyState(),realState,demoMode=false,calcs=[],periodMode='month',periodDate=todayISO(),jobFilter='',calendarDate=todayISO(),view=location.hash.slice(1)||'overblik';
-const storage={getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)};
+const storage={getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value),removeItem:key=>localStorage.removeItem(key)};
 let workspaceKey=KEY,modalCleanup,cloudAccount;
 let dataStore=createDataStore(storage,workspaceKey,{deferMigration:true});
 state=dataStore.load();storageProblem=dataStore.error;
@@ -40,7 +40,18 @@ function workspaceTimer(key){return createTimerController({key,onChange:()=>rend
 let timer=workspaceTimer('arbejde.timer.v1');
 timer.reconcile(state.entries);
 function rollbackDraft(){if(!dataStore.needsRecovery&&dataStore.isCurrent())storageProblem='';render();}
-function save(options){let saved=true;if(!demoMode){const result=dataStore.save(state,options);saved=result.ok;storageProblem=result.error||'';if(saved){timer.reconcile(state.entries);cloudAccount?.schedule();}else toast(storageProblem);}render();return saved;}
+function save(options, next=state){
+  // A failed removal must never reach the rendered model, journal or sync queue.
+  if (!demoMode) {
+    const result=dataStore.save(next,options);
+    storageProblem=result.error||'';
+    if (!result.ok) { toast(storageProblem); render(); return false; }
+  }
+  state=next;
+  if (!demoMode) { timer.reconcile(state.entries); cloudAccount?.schedule(); }
+  render();
+  return true;
+}
 function downloadOriginalData(){
   const raw=dataStore.rawRecovery;if(raw===null)return;
   try{const url=URL.createObjectURL(new Blob([raw],{type:'application/json'}));const anchor=document.createElement('a');anchor.href=url;anchor.download='arbejde-oprindelige-data-'+todayISO()+'.json';document.body.append(anchor);anchor.click();anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);toast('De oprindelige data er klargjort til download. Kontrollér browserens downloadliste.');}
@@ -69,7 +80,7 @@ function modal(title,html,onSubmit,{submitLabel='Gem ændringer',guardData=true}
 }
 function formError(message){const node=editor.querySelector('#form-errors');if(node){node.hidden=false;node.textContent=message;node.scrollIntoView({block:'nearest'});}else toast(message);return false;}
 function showConfirm(title,description,callback){modal(title,`<p class="muted">${escape(description)}</p>`,()=>callback(),{submitLabel:'Bekræft'});}
-function ctx(){return {get state(){return state;},get needsRecovery(){return dataStore.needsRecovery||dataStore.readBlocked;},calcs,view,calendarDate,escape,save,navigate,openEntry,openPlannedEntry,timer,get isDemo(){return demoMode;},
+function ctx(){return {get state(){return state;},get needsRecovery(){return dataStore.needsRecovery||dataStore.readBlocked;},calcs,view,calendarDate,escape,save,saveRemoval:changes=>save(undefined,{...state,...changes}),navigate,openEntry,openPlannedEntry,timer,get isDemo(){return demoMode;},
   get rollbackDraft(){return rollbackDraft;},get reviewReport(){return review.report;},get syncCard(){return (cloudAccount?.render()||'')+snapshotPanel();},
   get migrationStatus(){return dataStore.migrationStatus;},
   get syncStatus(){return cloudAccount?.status||'Kun på enheden';},
@@ -89,6 +100,7 @@ const review=createReviewUI({
   getContext:ctx,storage,fail:formError,
   workspace:()=>demoMode?'demo':workspaceKey,
   available:()=>demoMode||(!storageProblem&&!dataStore.needsRecovery&&dataStore.isCurrent()),
+  sourceCurrent:()=>demoMode||dataStore.isCurrent(),
   openJob:(context,i)=>editJob(context,i.jobId,i),
   onRule:i=>openReviewRules(Object.assign(ctx(),{job:state.jobs.find(j=>j.id===i.jobId)}),i)
 });
@@ -121,13 +133,16 @@ function openPlannedEntry(plan,date){
   const existing=entryForPlan(state,plan,date);if(existing){openEntry(existing.id);return;}
   const kind=plan.kind||'work';
   if(!types[kind]){modal('Oplysning fra vagtplan',`<p>${escape(plan.title||'Bemanding ikke afklaret')}</p><p class="muted">Denne plan kan ses i kalenderen. Afklar bemandingen, før du registrerer en arbejdsdag.</p>`,()=>true);return;}
-  openEntry(null,{date,jobId:plan.jobId,scheme:plan.scheme,type:kind,restDay:plan.restDay===true||isPlannedRestDay(state,plan.jobId,date),start:plan.start||'',end:plan.end||'',...(plan.breakMinutes!=null?{breakMinutes:plan.breakMinutes}:{}),...(plan.start&&plan.end?{normalStart:plan.start,normalEnd:plan.end}:{}),vehicle:plan.vehicle||'',route:plan.route||'',driver:plan.driver||state.settings.defaultDriver||'',colleague:plan.colleague||'',crew:plan.crew||'Alene',planId:plan.id,notes:plan.title||''});
+  openEntry(null,plannedEntryPreset(state,plan,date));
 }
 function finishTimer(){
   const current=timer.snapshot();if(!current)return;
   const existing=state.entries.find(e=>e.timerId===current.id);if(existing){openEntry(existing.id);return;}
-  const plan=state.plans.find(p=>p.id===current.planId);
-  try{openEntry(null,{...timer.preset(),...(plan?.start&&plan.end?{normalStart:plan.start,normalEnd:plan.end}:{}),crew:plan?.crew||'Alene',colleague:plan?.colleague||'',notes:plan?.title||''});}catch(error){toast(error.message);}
+  try{
+    const draft=timerDraft(state,timer.preset());
+    openEntry(null,draft);
+    if(current.planId&&!draft.planId)toast('Arbejdsplanen er ændret eller fjernet. Kontrollér tider og job før gemning.');
+  }catch(error){toast(error.message);}
 }
 function timerAction(action){
   if(demoMode){toast('Skift til dine egne data for at starte en arbejdsdag.');return;}
@@ -137,7 +152,7 @@ function timerAction(action){
       const plan=plansForDate(state,todayISO()).find(p=>p.id===document.querySelector('#timer-plan-choice')?.value);
       const job=state.jobs.find(j=>j.id===(plan?.jobId||state.settings.defaultJobId))||state.jobs[0];
       if(!job){toast('Opret dit job, før du starter arbejdsdagen.');navigate('job');return;}
-      timer.start({jobId:job.id,scheme:plan?.scheme||job.scheme,vehicle:plan?.vehicle||state.settings.defaultVehicle||'',driver:plan?.driver||state.settings.defaultDriver||'',route:plan?.route||'',planId:plan?.id||''});
+      timer.start({jobId:job.id,scheme:plan?.scheme||effectiveJob(job,todayISO()).scheme,vehicle:plan?.vehicle||state.settings.defaultVehicle||'',driver:plan?.driver||state.settings.defaultDriver||'',route:plan?.route||'',planId:plan?.id||''});
     }else if(action==='pause')timer.pause();
     else if(action==='resume')timer.resume();
     else if(action==='stop'){timer.stop();finishTimer();}
@@ -395,7 +410,7 @@ function openEntry(id = null, preset = {}, issue = null) {
   const photoStore = dataStore;
   photos = bindEntryPhotos(form, entry.photos, {
     workspace:demoMode?'demo':photoStore.key,
-    original:demoMode?null:()=>photoStore.snapshot('migration'),
+    original:demoMode?null:()=>photoStore.photoOrigin(),
     readRemote:meta=>!demoMode&&photoStore===dataStore?cloudAccount.readPhoto(meta):null,
     onError:toast
   });
@@ -580,14 +595,31 @@ if(privateSeed&&!state.directory&&!dataStore.needsRecovery&&!dataStore.readBlock
 });}}catch{storageProblem='Det private register kunne ikke indlæses. Brug registerimport under Vogn & kollegaer.';}}
 window.addEventListener('keydown',event=>{if(event.key==='Escape'&&menuOpen){menuOpen=false;render();}});
 
+// A session can also end involuntarily, e.g. through another tab. Keep
+// unsaved timers isolated until that exact workspace is active again.
+const pausedWorkspaces=new Map();
+function canSwitchWorkspace(){
+  if(timer.persistPending())return true;
+  toast('Timeren er ikke gemt. Kontrollér lagerpladsen eller registrér arbejdsdagen før kontoskift.');
+  return false;
+}
 function switchWorkspace(accountKey){
   closeModal();dataEpoch++;demoMode=false;realState=null;jobFilter='';
+  if(!timer.persistPending()){
+    pausedWorkspaces.set(workspaceKey,timer);
+    toast('En timer er kun i hukommelsen. Vend tilbage til det tidligere arbejdsrum i denne fane før genindlæsning.');
+  }
   workspaceKey=accountKey ? KEY+'.'+accountKey : KEY;
   timer.dispose();
   dataStore=createDataStore(storage,workspaceKey,{deferMigration:true});
   state=dataStore.load();storageProblem=dataStore.error;
   if(!location.hash)view=state.settings.preferences?.startupView||'overblik';
-  timer=workspaceTimer(accountKey ? 'arbejde.timer.v1.'+accountKey : 'arbejde.timer.v1');
+  if(pausedWorkspaces.has(workspaceKey)){
+    timer=pausedWorkspaces.get(workspaceKey);
+    pausedWorkspaces.delete(workspaceKey);
+    timer.reconnect();
+    canSwitchWorkspace();
+  }else timer=workspaceTimer(accountKey ? 'arbejde.timer.v1.'+accountKey : 'arbejde.timer.v1');
   timer.reconcile(state.entries);
 }
 function canApplyCloud(){return !editor.open&&!demoMode&&!timer.snapshot()&&!storageProblem;}
@@ -605,7 +637,7 @@ function applyCloudState(next, options){
 }
 function snapshotPanel(){
   if(demoMode)return '';
-  const labels={migration:'Før 3.5.3',restore:'Før seneste erstatning',conflict:'Konto før konfliktvalg'};
+  const labels={migration:'Før 3.5.3',fallback:'Ekstra før-kopi',restore:'Før seneste erstatning',conflict:'Konto før konfliktvalg'};
   const buttons=Object.entries(labels).filter(([kind])=>dataStore.snapshot(kind)!==null)
     .map(([kind,label])=>`<button type="button" class="button secondary" data-snapshot="${kind}">Hent · ${label}</button>`).join('');
   if(!buttons)return '';
@@ -624,12 +656,12 @@ app.addEventListener('click',event=>{
 });
 function restoreWorkspace(next){
   if(timer.snapshot()||demoMode)return formError('Afslut arbejdsdagen og demovisningen først.');
-  const guard=review.prepareReplace();
+  const guard=review.prepareReplace({recover:true});
   if(!guard.ok)return formError(guard.error);
   const result=dataStore.save(next,{restoreBackup:true});
   if(!result.ok){review.cancelReplace(guard.token);return formError(result.error);}
   state=result.state;dataEpoch++;storageProblem='';jobFilter='';
-  review.invalidate('Erstatning af arbejdsrum',guard.token);
+  review.invalidate('Erstatning af arbejdsrum',guard.token,{recover:true});
   timer.reconcile(state.entries);cloudAccount?.schedule();render();return true;
 }
 async function copyLocalToAccount(){
@@ -639,7 +671,7 @@ async function copyLocalToAccount(){
   const next=local.load();
   if(local.error||storage.getItem(KEY)===null){toast('Der er ingen læsbare lokale data at kopiere.');return false;}
   const destination=dataStore, epoch=dataEpoch;
-  await copyWorkspacePhotos(next,KEY,destination.key,()=>local.snapshot('migration'));
+  await copyWorkspacePhotos(next,KEY,destination.key,()=>local.photoOrigin());
   if(destination!==dataStore||dataEpoch!==epoch||!local.isCurrent()||!editor.open||!cloudAccount.user||demoMode||timer.snapshot())return formError('Data er ændret. Kontrollér arbejdsrummet og prøv igen.');
   if(!restoreWorkspace(next))return false;
   toast('De lokale data er kopieret til kontoens arbejdsrum.');
@@ -656,7 +688,11 @@ for(const event of ['online','offline'])window.addEventListener(event,refreshInd
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){review.due();refreshIndicator()}});
 window.addEventListener('pageshow',review.due);
 window.addEventListener('focus',review.due);
+window.addEventListener('beforeunload',event=>{
+  if(timer.unsaved||pausedWorkspaces.size){event.preventDefault();event.returnValue=true;}
+});
 cloudAccount=createCloudAccount({
+  canSwitch:canSwitchWorkspace,
   switchWorkspace,getStore:()=>dataStore,readState:()=>{if(storageProblem||!dataStore.isCurrent())throw Error('Arbejde: Gem eller gendan dine lokale data, før synkroniseringen kan fortsætte.');return demoMode?realState:state;},
   applyState:applyCloudState,canApply:canApplyCloud,hasLocal:()=>storage.getItem(workspaceKey)!==null,
   copyLocal:copyLocalToAccount,onSession:({recovery})=>recovery?navigate('indstillinger'):render(),confirm:showConfirm,escape,storage
@@ -664,5 +700,5 @@ cloudAccount=createCloudAccount({
 render();
 cloudAccount.start(app);
 registerUpdates(()=>({
-  timer:timer.snapshot(),editor:editor.open,unsaved:storageProblem||!dataStore.isCurrent(),busy:demoMode||cloudAccount.busy||schedulePending()||Boolean(document.querySelector('#slip-pdf:disabled'))
+  timer:timer.snapshot(),editor:editor.open,unsaved:timer.unsaved||pausedWorkspaces.size>0||storageProblem||!dataStore.isCurrent(),busy:demoMode||cloudAccount.busy||schedulePending()||Boolean(document.querySelector('#slip-pdf:disabled'))
 })).catch(()=>{});
