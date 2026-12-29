@@ -1,7 +1,9 @@
+import * as reviewEditor from './review-editor.js';
+import {createReviewUI,reviewArt,workspaceClock} from './review-ui.js';
 import {effectiveJob} from './payroll.js';
-import {payrollWorkspace,bindPayroll,payAlerts} from './payroll-ui.js';
+import {payrollWorkspace,bindPayroll,payAlerts,openReviewRules} from './payroll-ui.js';
 import {todayISO,uid,emptyState,demoState,defaultJob,calculateAll,summarize,validateEntry,validateState,weekStart,addDays,monthRange,payPeriod,money,hours,dateLabel,isPlannedRestDay,dailyNorm} from './domain.js';
-import {renderCalendar,renderJobs,renderWork,renderSettings,renderCreate,renderRoutes,bindPanels} from './panels.js';
+import {renderCalendar,renderJobs,editJob,renderWork,renderSettings,renderCreate,renderRoutes,bindPanels} from './panels.js';
 import {brandArt,renderOverview,renderDailyWorkspace,renderWageWorkspace,renderAbsenceWorkspace,renderStatisticsWorkspace,renderExportWorkspace} from './experience.js';
 import {renderDirectory,bindDirectory} from './directory-ui.js';
 import {renderWasteCentres,bindWasteCentres} from './waste-centres-ui.js';
@@ -23,12 +25,12 @@ const icon=(name,size=20)=>`<svg width="${size}" height="${size}" viewBox="0 0 2
 const types={work:'Arbejdsdag',sick:'Sygdom',off:'Fridag',holiday:'Ferie',freeHoliday:'Feriefridag',absence:'Fraværsdag'};
 const schemes={'3':'3 dage · 12,33 t.','4':'4 dage · 9,25 t.','5':'5 dage · timeløn'};
 const wastes=['Mad','Rest','Pap/Papir','Plast','Glas','Metal','Haveaffald','Storskrald'];
-const nav=[['overblik','overview','Overblik'],['daglig','time','Arbejdstid'],['loen','pay','Løn'],['kalender','calendar','Kalender'],['arbejde','overview','Registreringer'],['opret','job','Opret'],['job','job','Job & kontrakt'],['fravaer','absence','Fravær'],['vogntur','vehicle','Vogn & kollegaer'],['ture','vehicle','Ture'],['affaldscentre','vehicle','Affaldscentre'],['statistik','statistics','Statistik'],['planimport','calendar','Importér vagtplan'],['eksport','export','Eksport'],['indstillinger','settings','Indstillinger']];
+const nav=[['overblik','overview','Overblik'],['daglig','time','Arbejdstid'],['loen','pay','Løn'],['kalender','calendar','Kalender'],['arbejde','overview','Registreringer'],['opret','job','Opret'],['job','job','Job & kontrakt'],['fravaer','absence','Fravær'],['vogntur','vehicle','Vogn & kollegaer'],['ture','vehicle','Ture'],['affaldscentre','vehicle','Affaldscentre'],['statistik','statistics','Statistik'],['planimport','calendar','Importér vagtplan'],['eksport','export','Eksport'],['indstillinger','settings','Indstillinger'],['kontrolcenter','pay','Kontrolcenter']];
 let menuOpen=false,dataEpoch=0;
 let storageProblem='',state=emptyState(),realState,demoMode=false,calcs=[],periodMode='month',periodDate=todayISO(),jobFilter='',calendarDate=todayISO(),view=location.hash.slice(1)||'overblik';
 const storage={getItem:key=>localStorage.getItem(key),setItem:(key,value)=>localStorage.setItem(key,value)};
 let workspaceKey=KEY,modalCleanup,cloudAccount;
-let dataStore=createDataStore(storage,workspaceKey);
+let dataStore=createDataStore(storage,workspaceKey,{deferMigration:true});
 state=dataStore.load();storageProblem=dataStore.error;
 if(!location.hash)view=state.settings.preferences?.startupView||'overblik';
 let pendingInstallPrompt=null,installedThisSession=false;
@@ -37,6 +39,7 @@ function toast(message){const node=document.querySelector('#toast');node.textCon
 function workspaceTimer(key){return createTimerController({key,onChange:()=>render(),onError:message=>toast(message)});}
 let timer=workspaceTimer('arbejde.timer.v1');
 timer.reconcile(state.entries);
+function rollbackDraft(){if(!dataStore.needsRecovery&&dataStore.isCurrent())storageProblem='';render();}
 function save(options){let saved=true;if(!demoMode){const result=dataStore.save(state,options);saved=result.ok;storageProblem=result.error||'';if(saved){timer.reconcile(state.entries);cloudAccount?.schedule();}else toast(storageProblem);}render();return saved;}
 function downloadOriginalData(){
   const raw=dataStore.rawRecovery;if(raw===null)return;
@@ -67,7 +70,7 @@ function modal(title,html,onSubmit,{submitLabel='Gem ændringer',guardData=true}
 function formError(message){const node=editor.querySelector('#form-errors');if(node){node.hidden=false;node.textContent=message;node.scrollIntoView({block:'nearest'});}else toast(message);return false;}
 function showConfirm(title,description,callback){modal(title,`<p class="muted">${escape(description)}</p>`,()=>callback(),{submitLabel:'Bekræft'});}
 function ctx(){return {get state(){return state;},get needsRecovery(){return dataStore.needsRecovery||dataStore.readBlocked;},calcs,view,calendarDate,escape,save,navigate,openEntry,openPlannedEntry,timer,get isDemo(){return demoMode;},
-  get syncCard(){return (cloudAccount?.render()||'')+snapshotPanel();},
+  get rollbackDraft(){return rollbackDraft;},get reviewReport(){return review.report;},get syncCard(){return (cloudAccount?.render()||'')+snapshotPanel();},
   get migrationStatus(){return dataStore.migrationStatus;},
   get syncStatus(){return cloudAccount?.status||'Kun på enheden';},
   get cacheVersion(){return cacheVersion;},
@@ -82,8 +85,18 @@ function reportJobFilter(){return periodMode==='pay'?(activeJob()?.id||''):jobFi
 function selectedRows(){const range=periodRange(),filter=reportJobFilter();return calcs.filter(c=>c.entry.date>=range.start&&c.entry.date<=range.end&&(!filter||c.entry.jobId===filter));}
 function header(title,subtitle,actions=''){return `<div class="page-heading"><div><div class="section-label">DIT PERSONLIGE ARBEJDSRUM</div><h1>${title}</h1><p>${subtitle}</p></div>${actions}</div>`;}
 function entryTable(rows,limit=6){return rows.length?`<div class="table-wrap"><table class="data-table"><thead><tr><th>Dato / registrering</th><th>Tur & vogn</th><th>Arbejdet</th><th>Betalte timer</th><th>Overarbejde</th><th></th></tr></thead><tbody>${rows.slice(0,limit).map(c=>`<tr><td><div class="table-title">${escape(dateLabel(c.entry.date))}</div><span class="muted small">${escape(types[c.entry.type])}</span></td><td><div>${escape(c.entry.route||'—')}</div><span class="muted small">${escape(c.entry.vehicle?`Vogn ${c.entry.vehicle}`:'—')}</span></td><td>${hours(c.actualHours)}</td><td>${hours(c.paidHours)}</td><td><span class="${c.overtimeHours?'text-amber':'muted'}">${hours(c.overtimeHours)}</span></td><td><button class="icon-button" data-edit="${escape(c.entry.id)}" aria-label="Rediger ${escape(dateLabel(c.entry.date))}">${icon('edit',17)}</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="empty-state">${icon('calendar',32)}<h3>Her begynder dit overblik</h3><p>Registrér din første arbejdsdag.<br>Timer, overarbejde og løn følger automatisk med.</p><button class="button secondary" data-action="new">${icon('plus',17)} Tilføj arbejdsdag</button></div>`;}
-function renderDashboard(){return payAlerts(ctx())+renderOverview(ctx());}
-function renderDaily(){return renderDailyWorkspace(ctx());}
+const review=createReviewUI({
+  getContext:ctx,storage,fail:formError,
+  workspace:()=>demoMode?'demo':workspaceKey,
+  available:()=>demoMode||(!storageProblem&&!dataStore.needsRecovery&&dataStore.isCurrent()),
+  openJob:(context,i)=>editJob(context,i.jobId,i),
+  onRule:i=>openReviewRules(Object.assign(ctx(),{job:state.jobs.find(j=>j.id===i.jobId)}),i)
+});
+function renderDashboard(){
+  const viewContext=ctx();
+  return review.banner()+renderOverview(Object.assign(viewContext,{reviewClock:workspaceClock(viewContext),payNotices:payAlerts(viewContext)}));
+}
+function renderDaily(){return review.shortcut()+renderDailyWorkspace(ctx());}
 function render(){
   if(!nav.some(([id])=>id===view))view='overblik';
   if(jobFilter&&!state.jobs.some(job=>job.id===jobFilter))jobFilter='';
@@ -94,10 +107,13 @@ function render(){
   root.classList.toggle('compact-workspace',Boolean(preferences.compact));
   root.classList.toggle('reduce-motion',Boolean(preferences.reduceMotion));
   calcs=calculateAll(state);
-  const page={overblik:renderDashboard,daglig:renderDaily,loen:()=>payrollWorkspace(ctx()),kalender:()=>renderCalendar(ctx()),planimport:()=>renderScheduleImport(ctx()),arbejde:()=>renderWork(ctx()),opret:()=>renderCreate(ctx()),job:()=>renderJobs(ctx()),fravaer:()=>renderAbsenceWorkspace(ctx()),vogntur:()=>renderDirectory(ctx()),ture:()=>renderRoutes(ctx()),affaldscentre:()=>renderWasteCentres(ctx()),statistik:()=>renderStatisticsWorkspace(ctx()),eksport:()=>renderExportWorkspace(ctx()),indstillinger:()=>renderSettings(ctx())+'<details class="pay-detail"><summary>Teknisk kontrol</summary><button class="button secondary" data-pay="lab">Quality Lab</button></details>'}[view]();
+  review.refresh();
+  root.dataset.view=view;
+  const activeSection=view==='kontrolcenter'?'loen':view;
+  const page={kontrolcenter:()=>review.center(),overblik:renderDashboard,daglig:renderDaily,loen:()=>review.shortcut()+payrollWorkspace(ctx()),kalender:()=>renderCalendar(ctx()),planimport:()=>renderScheduleImport(ctx()),arbejde:()=>renderWork(ctx()),opret:()=>renderCreate(ctx()),job:()=>renderJobs(ctx()),fravaer:()=>renderAbsenceWorkspace(ctx()),vogntur:()=>renderDirectory(ctx()),ture:()=>renderRoutes(ctx()),affaldscentre:()=>renderWasteCentres(ctx()),statistik:()=>renderStatisticsWorkspace(ctx()),eksport:()=>renderExportWorkspace(ctx()),indstillinger:()=>renderSettings(ctx())+'<details class="pay-detail"><summary>Teknisk kontrol</summary><button class="button secondary" data-pay="lab">Quality Lab</button></details>'}[view]();
   const navItem=([id,art,label])=>`<a href="#${id}" aria-label="${escape(label)}" title="${escape(label)}" ${view===id?'aria-current="page"':''} class="nav-link ${view===id?'active':''}">${brandArt(art,'nav-art')}<span>${label}</span>${id==='opret'?'<kbd>+</kbd>':''}</a>`;
-  app.innerHTML=`<div class="app-frame ${menuOpen?'drawer-open':''}"><button class="drawer-scrim" data-action="close-menu" aria-label="Luk menu" ${menuOpen?'':'hidden'}></button><aside class="sidebar"><a class="brand" href="#overblik"><img src="./assets/brand/monogram.png" alt=""><span>Arbejde<small>Tid & Løn</small></span></a><div class="workspace-label">DIT ARBEJDSRUM</div><nav aria-label="Hovedmenu"><div class="nav-group">${nav.slice(0,4).map(navItem).join('')}</div><div class="workspace-label nav-section-label">ARBEJDE & PLANLÆGNING</div><div class="nav-group">${nav.slice(4,12).map(navItem).join('')}</div><div class="workspace-label nav-section-label">DIN APP</div><div class="nav-group">${nav.slice(12).map(navItem).join('')}</div></nav><div class="sidebar-bottom"><div class="local-note"><span class="status-dot"></span><div>${cloudAccount?.user?'Personligt arbejdsrum':'Personligt & lokalt'}<small>${cloudAccount?.user?'Dine gemte data følger din konto':'Dit arbejde bliver på din enhed'}</small></div></div><button class="profile" data-nav="indstillinger"><span class="avatar">${escape((state.settings.name||'M').slice(0,1).toUpperCase())}</span><span>${escape(state.settings.name||'Min profil')}<small>${escape(state.directory?.name||'Mit arbejdsrum')}</small></span>${icon('chevron',16)}</button></div></aside><div class="main-shell"><header class="topbar"><div class="topbar-left"><button class="icon-button menu-toggle" data-action="toggle-menu" aria-label="Åbn menu" aria-expanded="${menuOpen}">☰</button><a class="topbar-brand" href="#overblik"><img src="./assets/brand/logo-horizontal.png" alt="Arbejde – Tid & Løn"></a><div class="breadcrumb">Mit arbejdsrum ${icon('chevron',12)} <b>${escape(nav.find(n=>n[0]===view)?.[2])}</b></div></div><div class="topbar-right">${renderTimerHeader(ctx())}<span class="topbar-date">${escape(dateLabel(todayISO(),{weekday:'short',day:'numeric',month:'long',year:'numeric'}))}</span><span class="saved-indicator ${storageProblem?'unsaved':''}"><span class="status-dot"></span>${demoMode?'Demovisning':storageProblem?'Ikke gemt':cloudAccount?.user?'Gemt på enheden · Konto':'Gemt på enheden'}</span><button class="avatar small-avatar" data-nav="indstillinger" aria-label="Åbn profil">${escape((state.settings.name||'M').slice(0,1).toUpperCase())}</button></div></header><main id="main" tabindex="-1">${demoMode?`<div class="notice demo-notice"><span><b>Demovisning</b> · Eksempeldata. Ændringer gemmes ikke.</span><button class="text-button" data-action="exit-demo">Til mine egne data ${icon('arrow',15)}</button></div>`:!state.entries.length?`<div class="notice welcome-notice"><span><span class="status-dot"></span>Dit arbejdsrum er klar. Tilføj dine satser og registrér den første dag.</span><button class="text-button" data-action="demo">Prøv demovisning ${icon('arrow',15)}</button></div>`:''}${storageProblem?`<div class="notice error-notice" role="alert">${escape(storageProblem)}${dataStore.rawRecovery!==null?'<button class="text-button" data-action="download-original">Download oprindelige data</button>':''}<button class="text-button" data-nav="eksport">Åbn backup</button></div>`:''}${page}</main><footer class="app-footer"><span>Arbejde <b>· Tid & Løn</b></span><span>Dit personlige arbejdsrum</span></footer></div><nav class="mobile-nav" aria-label="Hurtig navigation">${nav.slice(0,4).map(([id,art,label])=>`<a href="#${id}" class="${view===id?'active':''}" ${view===id?'aria-current="page"':''}>${brandArt(art)}<span>${label}</span></a>`).join('')}<button data-action="toggle-menu" aria-label="Åbn alle sider" aria-expanded="${menuOpen}">${brandArt('settings')}<span>Mere</span></button></nav></div>`;
-  bindRoot();bindPanels(ctx());bindPayroll(ctx());bindDirectory(ctx());bindScheduleImport(ctx());bindWasteCentres(ctx());timer.attach();
+  app.innerHTML=`${reviewArt()}<div class="app-frame ${menuOpen?'drawer-open':''}"><button class="drawer-scrim" data-action="close-menu" aria-label="Luk menu" ${menuOpen?'':'hidden'}></button><aside class="sidebar"><a class="brand" href="#overblik"><img src="./assets/brand/monogram.png" alt=""><span>Arbejde<small>Tid & Løn</small></span></a><div class="workspace-label">DIT ARBEJDSRUM</div><nav aria-label="Hovedmenu"><div class="nav-group">${nav.slice(0,4).map(navItem).join('')}</div><div class="workspace-label nav-section-label">ARBEJDE & PLANLÆGNING</div><div class="nav-group">${nav.slice(4,12).map(navItem).join('')}</div><div class="workspace-label nav-section-label">DIN APP</div><div class="nav-group">${nav.slice(12).map(navItem).join('')}</div></nav><div class="sidebar-bottom"><div class="local-note"><span class="status-dot"></span><div>${cloudAccount?.user?'Personligt arbejdsrum':'Personligt & lokalt'}<small>${cloudAccount?.user?'Dine gemte data følger din konto':'Dit arbejde bliver på din enhed'}</small></div></div><button class="profile" data-nav="indstillinger"><span class="avatar">${escape((state.settings.name||'M').slice(0,1).toUpperCase())}</span><span>${escape(state.settings.name||'Min profil')}<small>${escape(state.directory?.name||'Mit arbejdsrum')}</small></span>${icon('chevron',16)}</button></div></aside><div class="main-shell"><header class="topbar"><div class="topbar-left"><button class="icon-button menu-toggle" data-action="toggle-menu" aria-label="Åbn menu" aria-expanded="${menuOpen}">☰</button><a class="topbar-brand" href="#overblik"><img src="./assets/brand/logo-horizontal.png" alt="Arbejde – Tid & Løn"></a><div class="breadcrumb">Mit arbejdsrum ${icon('chevron',12)} <b>${escape(nav.find(n=>n[0]===view)?.[2])}</b></div></div><div class="topbar-right">${renderTimerHeader(ctx())}<span class="topbar-date">${escape(dateLabel(todayISO(),{weekday:'short',day:'numeric',month:'long',year:'numeric'}))}</span><span aria-label="${escape(connectionLabel())}" title="${escape(connectionLabel())}" role="status" class="saved-indicator ${storageProblem||!navigator.onLine?'unsaved':''}"><span class="status-dot"></span>${demoMode?'Demovisning':storageProblem?'Ikke gemt':cloudAccount?.user?'Gemt på enheden · Konto':'Gemt på enheden'}</span><button class="avatar small-avatar" data-nav="indstillinger" aria-label="Åbn profil">${escape((state.settings.name||'M').slice(0,1).toUpperCase())}</button></div></header><main id="main" tabindex="-1">${demoMode?`<div class="notice demo-notice"><span><b>Demovisning</b> · Eksempeldata. Ændringer gemmes ikke.</span><button class="text-button" data-action="exit-demo">Til mine egne data ${icon('arrow',15)}</button></div>`:!state.entries.length?`<div class="notice welcome-notice"><span><span class="status-dot"></span>Dit arbejdsrum er klar. Tilføj dine satser og registrér den første dag.</span><button class="text-button" data-action="demo">Prøv demovisning ${icon('arrow',15)}</button></div>`:''}${storageProblem?`<div class="notice error-notice" role="alert">${escape(storageProblem)}${dataStore.rawRecovery!==null?'<button class="text-button" data-action="download-original">Download oprindelige data</button>':''}<button class="text-button" data-nav="eksport">Åbn backup</button></div>`:''}${page}</main><footer class="app-footer"><span>Arbejde <b>· Tid & Løn</b></span><span>Dit personlige arbejdsrum</span></footer></div><nav class="mobile-nav" aria-label="Hurtig navigation">${nav.slice(0,4).map(([id,art,label])=>`<a href="#${id}" class="${activeSection===id?'active':''}" ${activeSection===id?'aria-current="page"':''}>${brandArt(art)}<span>${label}</span></a>`).join('')}<button data-action="toggle-menu" aria-label="Åbn alle sider" aria-expanded="${menuOpen}">${brandArt('settings')}<span>Mere</span></button></nav></div>`;
+  bindRoot();bindPanels(ctx());bindPayroll(ctx());bindDirectory(ctx());bindScheduleImport(ctx());bindWasteCentres(ctx());timer.attach();review.bind();
 }
 function openPlannedEntry(plan,date){
   if(!plan)return;
@@ -139,10 +155,11 @@ function readEntry(form,id,resolveProfile=job=>job){
   const data=new FormData(form);
   const type=data.get('type'),work=type==='work';
   const jobId=data.get('jobId');
-  const atl=work&&resolveProfile(state.jobs.find(job=>job.id===jobId),data.get('normalDate')||data.get('date'))?.overtimeRule==='atlFixed';
   const existing=id?state.entries.find(entry=>entry.id===id):null;
   const selectedBasis=data.get('overtimeBasis');
   const actualStart=work&&(selectedBasis?selectedBasis==='actualStart':!existing||existing.type!=='work'||existing.overtimeBasis==='actualStart');
+  const profileDate=actualStart?data.get('date'):data.get('normalDate')||existing?.normalDate||data.get('date');
+  const atl=work&&resolveProfile(state.jobs.find(job=>job.id===jobId),profileDate)?.overtimeRule==='atlFixed';
   const fixedSchedule=atl&&selectedBasis==='fixedSchedule';
   const legacyNormal=atl&&!actualStart&&existing&&('normalStart'in existing||'normalEnd'in existing);
   const overtimeMode=data.get('overtimeMode')==='manual'?'manual':'auto';
@@ -159,7 +176,7 @@ function readEntry(form,id,resolveProfile=job=>job){
   const dstMinutes=Number(data.get('dstMinutes')||0);
   const sameSourceShift=work&&existing?.type==='work'&&['date','jobId','start','end'].every(key=>data.get(key)===existing[key])&&Number(data.get('breakMinutes')||0)===existing.breakMinutes
     && paidBreak===!!existing.paidBreak && dstMinutes===(existing.dstMinutes||0)
-    && String(data.get('breakStart')||'')===String(existing.breakStart||'')
+    && (pauses.length || String(data.get('breakStart')||'')===String(existing.breakStart||''))
     && JSON.stringify(pauses)===JSON.stringify((existing.breaks||[]).map(({start,minutes})=>({start,minutes})));
   const sourceTime=data.get('recordedWorkTime');
   const recordedWorkMinutes=sameSourceShift&&existing.workTimeSource==='timemap'
@@ -211,7 +228,7 @@ function matchingRoutes(date) {
   return (state.routeTemplates || []).filter(route => route.weekday === weekday && (route.weekParity === 'all' || route.weekParity === parity));
 }
 
-function openEntry(id = null, preset = {}) {
+function openEntry(id = null, preset = {}, issue = null) {
   if (!state.jobs.length) {
     toast('Opret først dit job og vælg din arbejdsuge.');
     navigate('job');
@@ -237,9 +254,21 @@ function openEntry(id = null, preset = {}) {
   };
   entry.restMode ||= existing?.restDay===true || (preset.restDay===true && !isPlannedRestDay(state,entry.jobId,entry.date)) ? 'rest' : 'auto';
   entry.overtimeMode ||= Object.hasOwn(entry,'overtimeTier2Minutes') ? 'manual' : 'auto';
-  entry.overtimeBasis ||= existing?.type==='work'
-    ? (existing.normalStart&&existing.normalEnd&&existing.normalStart!==existing.normalEnd?'fixedSchedule':'actualStart')
-    : (entry.normalStart&&entry.normalEnd&&entry.normalStart!==entry.normalEnd?'fixedSchedule':'actualStart');
+  const historical = existing?.type === 'work' && !existing.overtimeBasis;
+  const bases = [['fixedSchedule','Aftalt mødetid og sluttid'],['actualStart','Faktisk start og dagsnorm']];
+  if (historical) {
+    bases.unshift(['',existing.normalStart && existing.normalEnd
+      ? 'Behold gemte tider uden nyt valg' : 'Intet gemt valg · behold uændret']);
+    entry.overtimeBasis = '';
+  } else entry.overtimeBasis ||= entry.normalStart && entry.normalEnd && entry.normalStart !== entry.normalEnd ? 'fixedSchedule' : 'actualStart';
+  if (existing?.type === 'work') {
+    // Missing historical data must not be presented as a recorded agreement.
+    entry.normalStart = existing.normalStart ?? '';
+    entry.normalEnd = existing.normalEnd ?? '';
+    entry.vehicle = existing.vehicle ?? '';
+    entry.route = existing.route ?? '';
+    entry.driver = existing.driver ?? '';
+  }
   entry.crew = ({alone:'Alene', colleague:'Med kollega', substitute:'Afløser', temp:'Vikar'})[entry.crew] || entry.crew;
   const routeOptions = day => [['', 'Vælg en tur for datoen'], ...matchingRoutes(day).map(route => [route.id, route.name])];
   const routeSuggestions = day => options([...new Set([...state.routes,...matchingRoutes(day).map(route=>route.name)])].map(value=>[value,value]),'');
@@ -268,7 +297,7 @@ function openEntry(id = null, preset = {}) {
         ${breakControls(entry,field,select)}
         ${field('empties', 'Antal tømninger', entry.empties, 'number', 'min="0" max="100000" step="1" required')}
         <fieldset class="full entry-waste-group" data-atl-times><legend>Grundlag for overarbejde</legend>
-          ${select('overtimeBasis', 'Beregn overarbejde ud fra', [['fixedSchedule','Aftalt mødetid og sluttid'],['actualStart','Faktisk start og dagsnorm']], entry.overtimeBasis)}
+          ${select('overtimeBasis', 'Beregn overarbejde ud fra', bases, entry.overtimeBasis)}
           <div data-fixed-schedule>
             <div class="form-grid">
             ${field('normalStart', 'Normal mødetid', entry.normalStart, 'time')}
@@ -277,11 +306,12 @@ function openEntry(id = null, preset = {}) {
             </div>
             <p class="muted small">Aftalte tider bruges til tillæg før mødetid og efter normal sluttid.</p>
           </div>
-          <p class="muted small" data-actual-start-hint>Faktisk start og dagsnorm giver et overslag. Indtast aftalte tider for at kontrollere tillæg ved tidligt fremmøde.</p>
+          <p class="muted small" data-actual-start-hint>Faktisk start og dagsnorm kræver ingen aftalte klokkeslæt.</p>
+          <p class="muted small" data-historical-hint hidden>Vælg kun et nyt grundlag, hvis du vil ændre beregningen af denne vagt. Aftalte tider udfyldes ikke fra faktisk start og slut.</p>
         </fieldset>
         ${select('overtimeMode','Fordeling af overarbejde',[['auto','Automatisk beregning'],['manual','Manuel fordeling']],entry.overtimeMode)}
         <label class="field" data-manual-tier>Overarbejde på sats 2 (min.)
-          <input name="overtimeTier2Minutes" type="number" min="0" max="1439" step="1" value="${escape(entry.overtimeTier2Minutes)}" aria-describedby="overtime-tier-hint">
+          <input name="overtimeTier2Minutes" type="number" min="0" max="1439" step="1" value="${entry.overtimeMode==='manual'?escape(entry.overtimeTier2Minutes):''}" aria-describedby="overtime-tier-hint">
           <small id="overtime-tier-hint" class="muted"></small>
         </label>
         ${state.routeTemplates?.length ? select('routeTemplate', 'Hent oplysninger fra en gemt tur', routeOptions(date), defaultRoute?.id || '') : ''}
@@ -306,6 +336,7 @@ function openEntry(id = null, preset = {}) {
       </div></div>
       <label class="field full">Noter<textarea name="notes" rows="3" maxlength="4000" placeholder="Noget, du vil huske fra dagen?">${escape(entry.notes)}</textarea></label>
       <div class="full" data-entry-photos></div>
+      ${existing?'<section class="full entry-review" data-review-preview aria-live="polite"></section>':''}
       <div class="full" id="entry-preview" aria-live="polite"></div>
       <p class="muted small full">Sluttid før starttid betyder nattevagt. Ved konflikter gemmes ingen datoer, før du har rettet valget.</p>
     </div>
@@ -313,37 +344,48 @@ function openEntry(id = null, preset = {}) {
     <datalist id="route-options">${routeSuggestions(date)}</datalist>
     <datalist id="driver-options">${options((state.directory?.people || []).map(person => [person.name, person.name]), '')}</datalist>`;
 
-  let photos;
+  let photos, initialForm, draftRevision = 0;
+  function readBatch(form) {
+    const raw = readEntry(form,existing?.id,effectiveJob);
+    if (!existing) return batchFromForm(form,state,raw);
+    initialForm ||= raw;
+    const draft = reviewEditor.entryDraft(existing,initialForm,raw);
+    form.elements.replaceOff.checked = false;
+    const batch = batchFromForm(form,state,{...draft,extras:draft.extras || []},existing.id);
+    return reviewEditor.singleEdit(batch,state.entries,draft);
+  }
   modal(existing ? 'Rediger registrering' : 'Ny registrering', html, async fields => {
     const form = editor.querySelector('form');
-    const candidate = readEntry(form,existing?.id,effectiveJob);
-    const batch = batchFromForm(form,state,candidate,existing?.id);
+    const batch = readBatch(form);
     if (batch.errors.length) return formError(batch.errors[0]);
+    showBatch(form,state,batch,escape);
+    if (batch.rows.some(row=>row.result?.overtimeTier2Clamped))
+      return formError('Sats 2 kan højst omfatte vagtens overarbejde. Ret fordelingen før gemning.');
     const {entries,additions}=batch;
-    const updated={...state,entries};
+    const candidate = additions[0];
     const routeTemplates = state.routeTemplates || [];
     let savedRoute;
     if (candidate.type === 'work' && fields.has('saveRouteTemplate')) {
       savedRoute = {
-        id: uid(), name: candidate.route.trim(),
+        id: uid(), name: (candidate.route || '').trim(),
         weekday: Number(fields.get('routeWeekday')), weekParity: routeParity(String(fields.get('routeWeekParity') || ''),routeYear(candidate.date)),
-        vehicle: candidate.vehicle.trim(), waste: [...candidate.waste], empties: candidate.empties
+        vehicle: (candidate.vehicle || '').trim(), waste: [...candidate.waste], empties: candidate.empties
       };
       if (!savedRoute.name) return formError('Angiv turens nummer eller navn, før du gemmer den i Ruteplan.');
       const sameRoute = routeTemplates.find(route => route.name.toLocaleLowerCase('da-DK') === savedRoute.name.toLocaleLowerCase('da-DK') && route.weekday === savedRoute.weekday && route.weekParity === savedRoute.weekParity);
       if (sameRoute) return formError('Denne tur findes allerede for den valgte ugedag og uge. Ret den i Ruteplan, eller vælg et andet navn. Fjern markeringen for kun at gemme arbejdsdagen.');
-      const validation = validateState({...updated, routeTemplates: [...routeTemplates, savedRoute]});
+      const validation = reviewEditor.validateDraft(state,{entries,routeTemplates:[...routeTemplates,savedRoute]});
       if (!validation.ok) return formError(validation.errors[0] || 'Kontrollér oplysningerne for ruten.');
     }
-    const epoch = dataEpoch;
+    const epoch = dataEpoch, revision = draftRevision;
     const attachments = await photos.save();
     if (editor.querySelector('form') !== form || epoch !== dataEpoch) return false;
-    for (const next of additions) next.photos = attachments;
-    const previous = state.entries;
-    const previousRoutes = state.routeTemplates;
-    state.entries = entries;
-    if (savedRoute) state.routeTemplates = [...routeTemplates, savedRoute];
-    if (!save()) { state.entries = previous; state.routeTemplates = previousRoutes; render(); return formError(storageProblem); }
+    if (revision !== draftRevision) return formError('Kladden blev ændret, mens billederne blev gemt. Kontrollér ændringerne og gem igen.');
+    if (!existing || attachments.length || existing.photos?.length)
+      for (const next of additions) next.photos = attachments;
+    const changes = savedRoute ? {entries,routeTemplates:[...routeTemplates,savedRoute]} : {entries};
+    if (!reviewEditor.commitDraft(state,changes,save,rollbackDraft))
+      return formError(storageProblem || 'Registreringen kunne ikke gemmes. Din kladde er bevaret.');
     toast(savedRoute ? 'Arbejdsdagen og turen i Ruteplan er gemt.' : existing ? 'Registreringen er opdateret.' : `${additions.length === 1 ? 'Registreringen er' : additions.length + ' registreringer er'} gemt.`);
     return true;
   });
@@ -363,8 +405,8 @@ function openEntry(id = null, preset = {}) {
     form.querySelector('#vehicle-context').textContent = vehicle ? [vehicle.makeModel,vehicle.registrationNumber,vehicle.description].filter(Boolean).join(' · ') : '';
   }
   function preview(event) {
+    draftRevision++;
     if (event?.target?.closest?.('[data-entry-photos]')) return;
-    if (fields.recordedWorkTime && ['date','jobId','start','end','breakMinutes','breakStart','paidBreak','pauseDuration','pauseTime','dstMinutes','type'].includes(event?.target?.name)) fields.recordedWorkTime.value='';
     if (['type','date','until','repeatMode','repeatWeekday','repeatDate','normalDate','overtimeBasis','jobId'].includes(event?.target?.name)) fields.replaceOff.checked=false;
     const work = fields.type.value === 'work';
     const section = form.querySelector('.work-fields');
@@ -375,7 +417,8 @@ function openEntry(id = null, preset = {}) {
     const routeSettings = form.querySelector('[data-save-route-settings]');
     routeSettings.hidden = !work || !fields.saveRouteTemplate.checked;
     for (const control of routeSettings.querySelectorAll('input,select')) control.disabled = routeSettings.hidden;
-    const atl = work && effectiveJob(state.jobs.find(job => job.id === fields.jobId.value),fields.normalDate.value||fields.date.value)?.overtimeRule === 'atlFixed';
+    const profileDate = fields.overtimeBasis.value === 'actualStart' ? fields.date.value : fields.normalDate.value || fields.date.value;
+    const atl = work && effectiveJob(state.jobs.find(job => job.id === fields.jobId.value),profileDate)?.overtimeRule === 'atlFixed';
     const atlTimes = form.querySelector('[data-atl-times]');
     atlTimes.hidden = !atl;
     for (const control of atlTimes.querySelectorAll('input,select')) control.disabled = !atl;
@@ -383,7 +426,8 @@ function openEntry(id = null, preset = {}) {
     const normalFields = form.querySelector('[data-fixed-schedule]');
     normalFields.hidden = !fixedSchedule;
     for (const input of normalFields.querySelectorAll('input')) { input.disabled = !fixedSchedule; input.required = fixedSchedule; }
-    form.querySelector('[data-actual-start-hint]').hidden = fixedSchedule;
+    form.querySelector('[data-actual-start-hint]').hidden = fields.overtimeBasis.value !== 'actualStart';
+    form.querySelector('[data-historical-hint]').hidden = !!fields.overtimeBasis.value;
     const manual=work && fields.overtimeMode.value==='manual';
     form.querySelector('[data-manual-tier]').hidden=!manual;
     fields.overtimeTier2Minutes.disabled=!manual;
@@ -391,19 +435,38 @@ function openEntry(id = null, preset = {}) {
     form.querySelector('#overtime-tier-hint').textContent='Angiv hele minutter pr. vagt. 0 fordeler alt overarbejde på sats 1.';
     updateBatchControls(form);
     updatePauses(form,work,event);
-    const candidate=readEntry(form,existing?.id,effectiveJob);
-    showBatch(form,state,batchFromForm(form,state,candidate,existing?.id),escape);
+    if (fields.recordedWorkTime) fields.recordedWorkTime.disabled = !work;
+    const batch = readBatch(form);
+    showBatch(form,state,batch,escape);
+    if (manual && batch.rows.some(row=>row.result?.overtimeTier2Clamped))
+      form.querySelector('#overtime-tier-hint').textContent = 'Sats 2 overstiger det beregnede overarbejde. Ret minutterne før gemning.';
+    if (existing) {
+      if (batch.offEntries.length) {
+        fields.replaceOff.disabled = true;
+        form.querySelector('[data-replace-off]').hidden = true;
+      }
+      const target = form.querySelector('[data-review-preview]');
+      if (batch.errors.length) target.textContent = batch.errors[0];
+      else {
+        const draft = batch.additions[0];
+        if (fields.recordedWorkTime && fields.recordedWorkTime.value && !draft.workTimeSource)
+          fields.recordedWorkTime.disabled = true;
+        const comparison = reviewEditor.compareDraft(state,calcs,{entry:draft});
+        reviewEditor.showComparison(form,comparison,escape);
+      }
+    }
   }
   bindPauses(form,field,preview);
   fields.vehicle.addEventListener('change', () => {
     updateVehicleContext();
     const vehicle = state.directory?.vehicles.find(item => item.number === fields.vehicle.value);
-    if (vehicle?.driverIds.length === 1 && !fields.driver.value) fields.driver.value = state.directory.people.find(person => person.id === vehicle.driverIds[0])?.name || '';
+    if (!existing && vehicle?.driverIds.length === 1 && !fields.driver.value) fields.driver.value = state.directory.people.find(person => person.id === vehicle.driverIds[0])?.name || '';
   });
   fields.colleague.addEventListener('change', () => {
     if (fields.colleague.value && fields.crew.value === 'Alene') fields.crew.value = 'Med kollega';
   });
   fields.jobId.addEventListener('change', () => {
+    if (existing) return;
     const nextJob=state.jobs.find(item=>item.id===fields.jobId.value);
     fields.scheme.value=nextJob?.scheme||'4';
     fields.normalStart.value=nextJob?.normalStart||'';
@@ -462,9 +525,13 @@ function openEntry(id = null, preset = {}) {
   form.querySelector('#add-task').onclick = () => addExtra('task');
   form.addEventListener('input', preview);
   form.addEventListener('change', preview);
+  form.querySelector('[data-entry-photos]').addEventListener('click',event=>{
+    if (event.target.closest('button')) draftRevision++;
+  });
   updateVehicleContext();
   bindExtras();
   preview();
+  reviewEditor.focusIssue(form,issue);
 }
 
 function isAppInstalled(){return installedThisSession||Boolean(window.matchMedia?.('(display-mode: standalone)')?.matches);}
@@ -484,7 +551,7 @@ async function installApp(){
 window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();pendingInstallPrompt=event;});
 window.addEventListener('appinstalled',()=>{pendingInstallPrompt=null;installedThisSession=true;toast('Appen er installeret.');if(view==='indstillinger')render();});
 document.querySelector('.skip-link')?.addEventListener('click',event=>{event.preventDefault();const main=document.querySelector('#main');main?.focus();main?.scrollIntoView({block:'start'});});
-window.addEventListener('hashchange',()=>{closeModal();view=location.hash.slice(1);menuOpen=false;render();window.scrollTo({top:0});});
+window.addEventListener('hashchange',()=>{if(location.hash==='#kontrolcenter')review.rememberSource();closeModal();view=location.hash.slice(1);menuOpen=false;render();window.scrollTo({top:0});});
 function applyStoredData(raw){
   dataEpoch++;const result=dataStore.accept(raw);
   if(!result.ok){storageProblem=result.error;render();toast(storageProblem);return;}
@@ -492,6 +559,7 @@ function applyStoredData(raw){
   storageProblem='';timer.reconcile(result.state.entries);render();toast('Registreringer er opdateret fra en anden fane.');
 }
 window.addEventListener('storage',event=>{
+  review.changed(event);
   if(event.key!==workspaceKey&&event.key!==null)return;
   try{
     if(storageProblem&&!dataStore.needsRecovery){
@@ -504,14 +572,19 @@ window.addEventListener('storage',event=>{
 editor.addEventListener('cancel',event=>{event.preventDefault();closeModal();});
 editor.addEventListener('click',event=>{if(event.target===editor){const r=editor.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)closeModal();}});
 const privateSeed=document.querySelector('#private-directory-seed');
-if(privateSeed&&!state.directory&&!dataStore.needsRecovery&&!dataStore.readBlocked){try{const envelope=JSON.parse(privateSeed.textContent);const checked=validateDirectory(envelope.directory);if(envelope.kind==='arbejde-directory'&&checked.ok){state=mergeDirectoryState(state,checked.directory);const stored=dataStore.save(state);if(!stored.ok)storageProblem=stored.error;}}catch{storageProblem='Det private register kunne ikke indlæses. Brug registerimport under Vogn & kollegaer.';}}
+if(privateSeed&&!state.directory&&!dataStore.needsRecovery&&!dataStore.readBlocked){try{const envelope=JSON.parse(privateSeed.textContent);const checked=validateDirectory(envelope.directory);if(envelope.kind==='arbejde-directory'&&checked.ok){showConfirm('Indlæs register','Der er vedlagt et privat register. Vil du tilføje det i dette arbejdsrum?',()=>{
+ const next=mergeDirectoryState(state,checked.directory);
+ const stored=dataStore.save(next);
+ if(!stored.ok)return formError(stored.error);
+ state=next;dataEpoch++;render();
+});}}catch{storageProblem='Det private register kunne ikke indlæses. Brug registerimport under Vogn & kollegaer.';}}
 window.addEventListener('keydown',event=>{if(event.key==='Escape'&&menuOpen){menuOpen=false;render();}});
 
 function switchWorkspace(accountKey){
   closeModal();dataEpoch++;demoMode=false;realState=null;jobFilter='';
   workspaceKey=accountKey ? KEY+'.'+accountKey : KEY;
   timer.dispose();
-  dataStore=createDataStore(storage,workspaceKey);
+  dataStore=createDataStore(storage,workspaceKey,{deferMigration:true});
   state=dataStore.load();storageProblem=dataStore.error;
   if(!location.hash)view=state.settings.preferences?.startupView||'overblik';
   timer=workspaceTimer(accountKey ? 'arbejde.timer.v1.'+accountKey : 'arbejde.timer.v1');
@@ -520,9 +593,12 @@ function switchWorkspace(accountKey){
 function canApplyCloud(){return !editor.open&&!demoMode&&!timer.snapshot()&&!storageProblem;}
 function applyCloudState(next, options){
   if(!canApplyCloud())return false;
+  const guard=options?.replaceWorkspace?review.prepareReplace():null;
+  if(guard&&!guard.ok){toast(guard.error);return false;}
   const stored=dataStore.save(next,options);
-  if(!stored.ok)return false;
+  if(!stored.ok){if(guard)review.cancelReplace(guard.token);return false;}
   dataEpoch++;state=next;
+  if(options?.replaceWorkspace)review.invalidate('Valg af anden version efter synkroniseringskonflikt',guard.token);
   if(!location.hash)view=state.settings.preferences?.startupView||'overblik';
   timer.reconcile(state.entries);render();
   return true;
@@ -548,15 +624,18 @@ app.addEventListener('click',event=>{
 });
 function restoreWorkspace(next){
   if(timer.snapshot()||demoMode)return formError('Afslut arbejdsdagen og demovisningen først.');
+  const guard=review.prepareReplace();
+  if(!guard.ok)return formError(guard.error);
   const result=dataStore.save(next,{restoreBackup:true});
-  if(!result.ok)return formError(result.error);
+  if(!result.ok){review.cancelReplace(guard.token);return formError(result.error);}
   state=result.state;dataEpoch++;storageProblem='';jobFilter='';
+  review.invalidate('Erstatning af arbejdsrum',guard.token);
   timer.reconcile(state.entries);cloudAccount?.schedule();render();return true;
 }
 async function copyLocalToAccount(){
   if(!cloudAccount.user||demoMode)return false;
   if(timer.snapshot()){toast('Afslut arbejdsdagen, før du kopierer data.');return false;}
-  const local=createDataStore(storage,KEY);
+  const local=createDataStore(storage,KEY,{deferMigration:true});
   const next=local.load();
   if(local.error||storage.getItem(KEY)===null){toast('Der er ingen læsbare lokale data at kopiere.');return false;}
   const destination=dataStore, epoch=dataEpoch;
@@ -566,6 +645,17 @@ async function copyLocalToAccount(){
   toast('De lokale data er kopieret til kontoens arbejdsrum.');
   return true;
 }
+function connectionLabel(){
+  return (navigator.onLine?'Online':'Offline')+' · '+(storageProblem?'Ikke gemt':demoMode?'Demovisning':cloudAccount?.status||'Kun på enheden');
+}
+function refreshIndicator(){
+  const el=document.querySelector('.saved-indicator');
+  if(el){el.title=connectionLabel();el.setAttribute('aria-label',el.title);el.classList.toggle('unsaved',Boolean(storageProblem)||!navigator.onLine)}
+}
+for(const event of ['online','offline'])window.addEventListener(event,refreshIndicator);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){review.due();refreshIndicator()}});
+window.addEventListener('pageshow',review.due);
+window.addEventListener('focus',review.due);
 cloudAccount=createCloudAccount({
   switchWorkspace,getStore:()=>dataStore,readState:()=>{if(storageProblem||!dataStore.isCurrent())throw Error('Arbejde: Gem eller gendan dine lokale data, før synkroniseringen kan fortsætte.');return demoMode?realState:state;},
   applyState:applyCloudState,canApply:canApplyCloud,hasLocal:()=>storage.getItem(workspaceKey)!==null,

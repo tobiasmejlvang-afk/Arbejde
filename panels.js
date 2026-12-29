@@ -1,4 +1,5 @@
 import {classifyDay} from './calendar.js';
+import * as reviewEditor from './review-editor.js';
 import {cycleHelp,routeCycleLabel,routeParity,routeYear} from './route-cycle.js';
 import {checkFields,retainHistory,effectiveJob} from './payroll.js';
 import { defaultJob, defaultPreferences, uid, todayISO, addDays, payPeriod, paydaysBetween, money, hours, durationText, summarize, validateState, WASTE_TYPES } from './domain.js';
@@ -559,7 +560,7 @@ function checkRateChanges(job,updated,from,data) {
 const confirmRegulated=job=>job.payroll?.events?.some(r=>r.approved)?
   '<label class="check-field full"><input type="checkbox" name="acceptRegulated">Jeg har kontrolleret, at beløbene er før øvrige godkendte reguleringer.</label>':'';
 
-function editJob(ctx, id) {
+export function editJob(ctx, id, issue = null) {
   const job = id ? getJob(ctx, id) : defaultJob({ name: '', hourlyRate: 0, overtimeRate: 0 });
   if (!job) return;
   const html = `<div class="form-grid">${field(ctx, 'Jobnavn', 'name', job.name, { required: true, placeholder: 'Fx renovationsmedarbejder' })}${field(ctx, 'Arbejdsgiver', 'employer', job.employer)}${field(ctx, 'Stilling / arbejdsområde', 'role', job.role)}${field(ctx, 'Ansættelsesforhold', 'employment', job.employment, { placeholder: 'Fx fastansat, 37 timer' })}${field(ctx, 'Ansættelsesdato', 'startDate', job.startDate, { type: 'date' })}${schemeField(ctx, job.scheme)}
@@ -583,9 +584,9 @@ function editJob(ctx, id) {
     ${field(ctx, 'Pension · eget bidrag %', 'pensionEmployee', job.pensionEmployee, { type: 'number', min: 0, max: 100, step: 0.01 })}${field(ctx, 'Pension · arbejdsgiver %', 'pensionEmployer', job.pensionEmployer, { type: 'number', min: 0, max: 100, step: 0.01 })}
     ${selectField(ctx, 'Pensionsgrundlag', 'pensionBase', job.pensionBase || 'gross', Object.entries(pensionBases), true)}
     ${field(ctx, 'Frivalgsopsparing %', 'choicePercent', job.choicePercent, { type: 'number', min: 0, max: 100, step: 0.01 })}${field(ctx, 'Feriepenge / ferieopsparing %', 'holidayPercent', job.holidayPercent, { type: 'number', min: 0, max: 100, step: 0.01 })}${field(ctx, 'Feriedage pr. år', 'holidayDays', job.holidayDays, { type: 'number', min: 0, max: 100, step: 0.5 })}${field(ctx, 'Feriefridage pr. år', 'freeHolidayDays', job.freeHolidayDays, { type: 'number', min: 0, max: 100, step: 0.5 })}${field(ctx, 'Løn ved sygdom %', 'sickPayPercent', job.sickPayPercent, { type: 'number', min: 0, max: 100, step: 0.01, hint: 'Andel af dagsnorm og timeløn ved en sygedag.' })}<label class="field full"><span>Kontraktnoter</span><textarea name="notes" rows="3" placeholder="Supplerende aftaler om ferie, sygdom eller ansættelse">${attr(ctx, job.notes || '')}</textarea></label><p class="muted field-hint full">Redigér kontraktens grundvilkår her. Planlagte reguleringer gælder oveni. Brug Lønregler &amp; Aftaler til fremtidige ændringer.</p>${confirmRegulated(job)}${id?field(ctx,'Grundvilkår gælder fra','validFrom',todayISO(),{type:'date',required:true,max:todayISO(),full:true})+'<label class="check-field full"><input type="checkbox" name="approvePast">Jeg godkender genberegning fra en tidligere dato</label>':''}</div>`;
-  ctx.modal(id ? 'Ret job & kontrakt' : 'Opret job & kontrakt', html, data => {
+  const consequences = id ? '<p class="entry-review-alert">Dette ændrer jobvilkår. Lønsatser gælder fra den valgte dato. Ændringer af lønperioden kan påvirke hele historikken. Vagternes egne oplysninger bevares.</p><section class="entry-review" data-review-preview aria-live="polite"></section>' : '';
+  function readValues(data) {
     const name = String(data.get('name') || '').trim();
-    if (!name) { ctx.toast('Giv jobbet et navn.'); return false; }
     const updated = { ...job, id: job.id || uid(), name };
     for (const key of ['employer', 'role', 'employment', 'startDate', 'periodType', 'periodAnchor', 'notes']) updated[key] = String(data.get(key) || '').trim();
     updated.scheme = String(data.get('scheme'));
@@ -603,29 +604,84 @@ function editJob(ctx, id) {
       if (value !== null && value !== '') updated[key] = Number(value);
       else if (value === '') delete updated[key];
     }
-    if (updated.periodType === '14days' && !updated.periodAnchor) { ctx.toast('Vælg første dag i en 14-dages lønperiode.'); return false; }
-    if(id&&data.get('validFrom')){
+    return updated;
+  }
+  let initial, previewTimer;
+  function proposedJob(data, saving) {
+    const values = readValues(data);
+    if (!values.name) throw Error('Giv jobbet et navn.');
+    const updated = initial ? reviewEditor.changedFields(job,initial,values) : values;
+    if (updated.periodType === '14days' && !updated.periodAnchor) throw Error('Vælg første dag i en 14-dages lønperiode.');
+    if(id){
       const from=String(data.get('validFrom'));
-      if(from>todayISO()||(from<todayISO()&&!data.has('approvePast')))throw Error('Godkend genberegning eller vælg dags dato.');
-      checkRateChanges(job,updated,from,data);
-      Object.assign(updated,retainHistory(job,updated,from,uid(),'Redigeret kontrakt'));
+      if(!data.get('validFrom') || from>todayISO() || (saving && from<todayISO() && !data.has('approvePast')))
+        throw Error('Godkend genberegning eller vælg dags dato.');
+      if(saving) checkRateChanges(job,updated,from,data);
+      return retainHistory(job,updated,from,saving ? uid() : 'draft','Redigeret kontrakt');
+    }
+    return updated;
+  }
+  ctx.modal(id ? 'Ret job & kontrakt' : 'Opret job & kontrakt', html + consequences, data => {
+    let updated;
+    try { updated = proposedJob(data,true); }
+    catch (error) {
+      if (id) throw error;
+      ctx.toast(error.message);
+      return false;
+    }
+    if (id && previewTimer) {
+      previewChange();
+      form.querySelector('[data-review-preview]').scrollIntoView({block:'nearest'});
+      throw Error('Kontrollér de berørte lønperioder, og vælg Gem igen.');
     }
     const jobs = ctx.state.jobs.some(item => item.id === updated.id) ? ctx.state.jobs.map(item => item.id === updated.id ? updated : item) : [...ctx.state.jobs, updated];
-    const validation = validateState({ ...ctx.state, jobs, settings: { ...ctx.state.settings, defaultJobId: ctx.state.settings.defaultJobId || updated.id } });
-    if (!validation.ok) { ctx.toast(validation.errors[0] || 'Kontrollér oplysningerne i kontrakten.'); return false; }
-    const previousJobs=ctx.state.jobs,previousDefault=ctx.state.settings.defaultJobId;
-    ctx.state.jobs = jobs;
-    if (!ctx.state.settings.defaultJobId) ctx.state.settings.defaultJobId = updated.id;
-    if(!id)return saveChange(ctx,'Dit job er oprettet.');
-    try{
-      if(ctx.save()===false)throw Error('Kunne ikke gemme');
-      ctx.toast('Kontrakten er opdateret.');return true;
-    }catch{
-      ctx.state.jobs=previousJobs;ctx.state.settings.defaultJobId=previousDefault;
-      ctx.render();ctx.toast('Ændringen kunne ikke gemmes. De tidligere lønvilkår er bevaret.');return false;
+    const changes = {jobs};
+    if (!id && !ctx.state.settings.defaultJobId) changes.settings = {...ctx.state.settings,defaultJobId:updated.id};
+    const validation = reviewEditor.validateDraft(ctx.state,changes);
+    if (!validation.ok) {
+      const message = validation.errors[0] || 'Kontrollér oplysningerne i kontrakten.';
+      if (id) throw Error(message);
+      ctx.toast(message);
+      return false;
     }
+    // New contracts retain their original retry behaviour and stable ID.
+    // Only edits of saved contracts need rollback to an existing version.
+    if (!id) {
+      Object.assign(ctx.state,changes);
+      return saveChange(ctx,'Dit job er oprettet.');
+    }
+    if (!reviewEditor.commitDraft(ctx.state,changes,() => ctx.save(),() => (ctx.rollbackDraft||ctx.render)()))
+      throw Error('Ændringen kunne ikke gemmes. Tidligere lønvilkår og kladden er bevaret.');
+    ctx.toast('Kontrakten er opdateret.');
+    return true;
   });
   const form = document.querySelector('dialog[open] form');
+  function previewChange() {
+    clearTimeout(previewTimer);
+    previewTimer = null;
+    if (!form.isConnected) return;
+    const target = form.querySelector('[data-review-preview]');
+    try {
+      const draft = proposedJob(new FormData(form),false);
+      const comparison = reviewEditor.compareDraft(ctx.state,ctx.calcs,{job:draft,entryId:issue?.entryId});
+      reviewEditor.showComparison(form,comparison,ctx.escape);
+      if (issue && draft.payroll?.history?.at(-1)?.from > (issue.normalDate || issue.date))
+        target.insertAdjacentHTML('afterbegin','<p class="entry-review-alert">Den valgte dato ligger efter vagten. Dens historiske sats bevares.</p>');
+    } catch (error) {
+      target.textContent = error.message || 'Kontrollér jobvilkårene.';
+    }
+  }
+  if (id && form) {
+    initial = readValues(new FormData(form));
+    form.addEventListener('input', () => {
+      clearTimeout(previewTimer);
+      form.querySelector('[data-review-preview]').textContent = 'Beregner berørte perioder …';
+      previewTimer = setTimeout(previewChange,220);
+    });
+    form.addEventListener('change', () => { if (previewTimer) previewChange(); });
+    previewChange();
+    reviewEditor.focusIssue(form,issue);
+  }
   const showRates = () => {
     const fields = form?.elements;
     const summary = form?.querySelector('[data-overtime-rate-summary]');

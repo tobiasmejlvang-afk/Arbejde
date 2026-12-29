@@ -26,7 +26,7 @@ const server=http.createServer((req,res)=>{
   }
   try{
     let data=files.get(file);
-    if(file==='sw.js'&&next)data=data.toString().replace("PREFIX + 'v3.5.5'","PREFIX + 'v3.5.5-test'");
+    if(file==='sw.js'&&next)data=data.toString().replace("PREFIX + 'v3.5.6'","PREFIX + 'v3.5.6-test'");
     const csp=file==='assets/ocr/reader.js'?"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'":"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
     res.writeHead(200,{'Content-Type':types[path.extname(file)]||'application/octet-stream','Cache-Control':'no-cache','Content-Security-Policy':csp});res.end(data);
   }catch{console.log('missing file',file);res.writeHead(404);res.end();}
@@ -48,7 +48,7 @@ let browser;
   await page.waitForSelector('#main');
   await page.waitForFunction(()=>navigator.serviceWorker.controller!==null);
   const cache=await page.evaluate(async()=>await caches.keys());
-  assert.deepEqual(cache,['arbejde-/-v3.5.5']);
+  assert.deepEqual(cache,['arbejde-/-v3.5.6']);
   const original=await page.evaluate(async()=>{
     const {emptyState}=await import('./domain.js');
     const state=emptyState();delete state.schemaVersion;
@@ -60,10 +60,24 @@ let browser;
   await page.reload();
   await page.waitForSelector('#main');
   const storage=key=>page.evaluate(key=>localStorage.getItem(key),key);
+  // 3.5.6 keeps legacy documents byte-for-byte until an explicit change.
+  assert.equal(await storage('arbejde.data.v1'),original);
+  assert.equal(await storage('arbejde.data.v1.before-3.5.3'),null);
+  await page.evaluate(async()=>{
+    const {createDataStore}=await import('./data-store.js');
+    const store=createDataStore(localStorage,'arbejde.data.v1',{deferMigration:true});
+    const draft=store.load();
+    draft.settings.name='Testprofil 2';
+    if(!store.save(draft).ok)throw Error('Explicit save failed');
+  });
+  await page.reload();
+  await page.waitForSelector('#main');
   assert.equal(await storage('arbejde.data.v1.before-3.5.3'),original);
   const migrated=await storage('arbejde.data.v1');
-  assert.equal(JSON.parse(migrated).schemaVersion,353);
-  console.log('PASS migration, original bytes and real browser cache');
+  const expected=JSON.parse(original);
+  expected.settings.name='Testprofil 2';
+  assert.deepEqual(JSON.parse(migrated),expected);
+  console.log('PASS deferred migration, original bytes, explicit change and real browser cache');
   const photos=await page.evaluate(async()=>{
     const {writePhoto,readPhoto}=await import('./photos.js');
     const blob=await (await fetch('./icon-192.png')).blob();
@@ -83,8 +97,8 @@ let browser;
   await page.waitForSelector('[data-timer-action=resume]');
   assert.equal(await storage('arbejde.timer.v1'),timer);
   assert.equal(await storage('arbejde.data.v1'),migrated);
-  const assets=await page.evaluate(async()=>Promise.all(['assets/ocr/dan.traineddata','assets/ocr/tesseract-core-lstm.wasm','payroll.js','payroll.css'].map(async file=>(await fetch(file)).status)));
-  assert.deepEqual(assets,[200,200,200,200]);
+  const assets=await page.evaluate(async()=>Promise.all(['assets/ocr/dan.traineddata','assets/ocr/tesseract-core-lstm.wasm','payroll.js','payroll.css','review-ui.js','review-store.js','review-view.js','review-editor.js','review-issues.js','review.css'].map(async file=>(await fetch(file)).status)));
+  assert.deepEqual(assets,Array(10).fill(200));
   console.log('PASS offline start, OCR assets and paused timer');
   await ctx.setOffline(false);
   const tab=await ctx.newPage();
@@ -110,7 +124,7 @@ let browser;
   await pending;
   await page.waitForSelector('#main');
   assert.equal(await storage('arbejde.data.v1'),migrated);
-  assert.deepEqual(await page.evaluate(async()=>await caches.keys()),['arbejde-/-v3.5.5-test']);
+  assert.deepEqual(await page.evaluate(async()=>await caches.keys()),['arbejde-/-v3.5.6-test']);
   assert.deepEqual(errors,[]);
   console.log('PASS user-approved update and no external page requests');
 })().catch(err=>{console.error(err);process.exitCode=1;}).finally(async()=>{if(browser)await browser.close();server.close();});

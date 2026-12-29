@@ -1,4 +1,10 @@
-# Åbne spørgsmål og afgrænsninger · 3.5.3
+# Åbne spørgsmål og afgrænsninger · 3.5.6
+
+## Kontrolcenter
+
+- Kontroljournalen flyttes manuelt som en separat fil mellem enheder med samme arbejdsrum. Den almindelige synkronisering og en ældre klient kender ikke journalen. Ændringer, der både foretages og fortrydes på en ældre klient mellem to kontroller, kan ikke observeres. Se [lager og gendannelse](REVIEW-STORAGE.md).
+- En udestående kontrol skaber ingen betalingsret. Ret den relevante registrering eller aftale, hvis beløbet er forkert. Den øvrige lønassistent kan stadig omtale et forhold, du allerede har kvitteret for.
+- Visuel kontrol er foretaget med en rigtig browser og emulerede skærmstørrelser. Fysiske telefoner og tablets, S Pen, hjælpeprogrammer med tale og et åbent Android-tastatur er ikke efterprøvet. Der er ikke skrevet til en produktionskonto.
 
 ## Skal afklares før personlig anvendelse
 

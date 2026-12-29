@@ -3,13 +3,24 @@ import {migrateState} from './storage-migration.js';
 const MAX_ATTEMPTS = 4;
 const DISPOSED = Object.freeze({state: 'idle', reason: 'disposed'});
 
-function canonicalDocument(document) {
-  const result = migrateState(document);
-  if (!result.ok) throw new Error('Synkroniseringen indeholder ugyldige arbejdsdata.');
-  return JSON.stringify(result.state, (_key, value) => {
+function canonicalJSON(document) {
+  return JSON.stringify(document, (_key, value) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
     return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]));
   });
+}
+
+function documentSnapshot(document,deferMigration) {
+  const result=migrateState(document);
+  if(!result.ok)throw new Error('Arbejde: Synkroniseringen indeholder ugyldige arbejdsdata. Kontrollér en sikkerhedskopi for ukendte felter.');
+  // Keep the 3.5.5 comparison hash. Merely upgrading must never schedule an
+  // upload. The transport carries the original fields, not that projection.
+  const canonical=canonicalJSON(result.state);
+  return {
+    canonical,
+    payload:deferMigration?canonicalJSON(document):canonical,
+    legacy:deferMigration&&!Object.hasOwn(document,'schemaVersion')
+  };
 }
 
 async function fingerprint(canonical) {
@@ -35,16 +46,16 @@ function readMetadata(storage, metaKey) {
   return null;
 }
 
-function remoteSnapshot(row) {
+function remoteSnapshot(row,deferMigration) {
   if (row === null) return null;
   if (!validRevision(row?.revision)) throw new Error('Skydata har en ugyldig revision.');
-  return {revision: row.revision, canonical: canonicalDocument(row.document)};
+  return {revision: row.revision, ...documentSnapshot(row.document,deferMigration)};
 }
 
 export function createCloudSync({
   remote, storage, metaKey, readState, applyState, canApply = () => true,
   hasLocal = document => document != null, onStatus = () => {}, uploadPhotos = async () => {},
-  preserveCloud = () => {}
+  preserveCloud = () => {}, deferMigration = false
 }) {
   let base = readMetadata(storage, metaKey);
   let conflict = null;
@@ -63,13 +74,13 @@ export function createCloudSync({
   function readLocal() {
     const document = readState();
     return {
-      canonical: document == null ? null : canonicalDocument(document),
+      ...(document==null?{canonical:null,payload:null}:documentSnapshot(document,deferMigration)),
       present: document != null && Boolean(hasLocal(document))
     };
   }
 
   function sameLocal(left, right) {
-    return left.canonical === right.canonical && left.present === right.present;
+    return left.payload === right.payload && left.present === right.present;
   }
 
   function saveBase(revision, hash) {
@@ -94,21 +105,26 @@ export function createCloudSync({
 
   function showConflict(local, cloud, reason = 'both-changed') {
     conflict = {local, cloud};
+    if(deferMigration&&local.legacy!==cloud.legacy){
+      return report('conflict',{revision:cloud.revision,reason:'schema-downgrade',newerFormat:local.legacy?'cloud':'device'});
+    }
     return report('conflict', {revision: cloud.revision, reason});
   }
 
   function pull(local, cloud, hash, replaceWorkspace = false) {
+    if(cloud.legacy&&local.present&&!local.legacy)return showConflict(local,cloud,'schema-downgrade');
     if (!canApply()) return report('blocked', {reason: 'local-busy'});
     if (disposed) return DISPOSED;
     if (!sameLocal(local, readLocal())) return null;
-    if (applyState(JSON.parse(cloud.canonical), {replaceWorkspace}) !== true) return report('blocked', {reason: 'local-write-failed'});
+    if (applyState(JSON.parse(cloud.payload), {replaceWorkspace}) !== true) return report('blocked', {reason: 'local-write-failed'});
     if (disposed) return DISPOSED;
     saveBase(cloud.revision, hash);
     return report('synced', {revision: cloud.revision});
   }
 
   async function push(local, cloud, hash) {
-    const document = JSON.parse(local.canonical);
+    if(local.legacy&&cloud&&!cloud.legacy)return showConflict(local,cloud,'schema-downgrade');
+    const document = JSON.parse(local.payload);
     if (await uploadPhotos(document) === false) throw new Error('Billederne kunne ikke synkroniseres.');
     if (disposed) return DISPOSED;
     if (!sameLocal(local, readLocal())) return null;
@@ -116,9 +132,9 @@ export function createCloudSync({
     const row = await remote.write(document, cloud?.revision ?? null);
     if (disposed) return DISPOSED;
     if (row === null) return null;
-    const written = remoteSnapshot(row);
+    const written = remoteSnapshot(row,deferMigration);
     if (written.revision <= (cloud?.revision ?? 0)) throw new Error('Arbejde: Skyen bekræftede ikke en nyere revision.');
-    if (written.canonical !== local.canonical) throw new Error('Skyen bekræftede en anden udgave af arbejdsdataene.');
+    if (written.payload !== local.payload) throw new Error('Skyen bekræftede en anden udgave af arbejdsdataene.');
     saveBase(written.revision, hash);
     if (!sameLocal(local, readLocal())) return null;
     return report('synced', {revision: written.revision});
@@ -129,7 +145,7 @@ export function createCloudSync({
       const local = readLocal();
       const row = await remote.read();
       if (disposed) return DISPOSED;
-      const cloud = remoteSnapshot(row);
+      const cloud = remoteSnapshot(row,deferMigration);
       const [localHash, cloudHash] = await Promise.all([
         local.canonical === null ? null : fingerprint(local.canonical),
         cloud === null ? null : fingerprint(cloud.canonical)
@@ -167,9 +183,9 @@ export function createCloudSync({
     const local = readLocal();
     const row = await remote.read();
     if (disposed) return DISPOSED;
-    const cloud = remoteSnapshot(row);
+    const cloud = remoteSnapshot(row,deferMigration);
     if (!cloud || !sameLocal(local, reviewed.local) || cloud.revision !== reviewed.cloud.revision ||
-        cloud.canonical !== reviewed.cloud.canonical) {
+        cloud.payload !== reviewed.cloud.payload) {
       return reconcile();
     }
     const hash = await fingerprint(choice === 'cloud' ? cloud.canonical : local.canonical);
@@ -177,7 +193,8 @@ export function createCloudSync({
     if (!sameLocal(local, readLocal())) return reconcile();
     if (revisionBlocked(cloud)) return report('blocked', {reason: 'revision-lost'});
     if (!canApply()) return report('blocked', {reason:'local-busy'});
-    if (choice === 'device') preserveCloud(cloud.canonical);
+    if (choice === 'device'&&local.legacy&&!cloud.legacy)return showConflict(local,cloud,'schema-downgrade');
+    if (choice === 'device') preserveCloud(cloud.payload);
     const result = choice === 'cloud' ? pull(local, cloud, hash, true) : await push(local, cloud, hash);
     return result ?? reconcile();
   }

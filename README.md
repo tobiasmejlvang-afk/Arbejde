@@ -1,4 +1,12 @@
-# Arbejde · Tid & Løn 3.5.5
+# Arbejde · Tid & Løn 3.5.6
+
+## Kontrolcenter · til gennemgang
+
+Overblik viser, hvor mange registreringer du skal se på. Fold datoerne ud, eller vælg **Åbn kontrolcenter**. Du finder også kontrollen under Arbejdstid, Løn og Mere. Lønkontrol er fortsat området til afstemning af en lønseddel.
+
+[Sådan vurderer du en vagt](KONTROLCENTER.md) · [Lagring og gendannelse](REVIEW-STORAGE.md) · [Testresultater](TEST-REPORT-3.5.6.md) · [Brugervejledning](USER-GUIDE.md)
+
+Kontrolkvitteringer og frister ligger lokalt pr. arbejdsrum. Flyt dem separat via **Filtre og handlinger**. Gem begge typer backup, før du skifter enhed eller version. Arbejdsdokumenter og almindelig synkronisering følger fortsat deres egne procedurer.
 
 ## Årsskifte og lønkontrol
 
@@ -8,19 +16,19 @@ Opdatér i den eksisterende installation, når timeren er afsluttet og kladder e
 
 ## Julekørsel og lønkontrol
 
-I **Løn → Lønperiode** viser **Heraf søn- og helligdage** den del af bruttolønnen, du har tjent på disse dage. Du kan se timer, minutter og tillæg samlet og følge de enkelte tidsrum i lønforklaringen. Den 24. og 31. december har særlige ATL-regler. Se [lønreglerne](PAYROLL-RULES.md) og [ændringer i 3.5.5](CHANGELOG.md).
+I **Løn → Lønperiode** viser **Heraf søn- og helligdage** den del af bruttolønnen, du har tjent på disse dage. Du kan se timer, minutter og tillæg samlet og følge de enkelte tidsrum i lønforklaringen. Den 24. og 31. december har særlige ATL-regler. Se [lønreglerne](PAYROLL-RULES.md) og [ændringsloggen](CHANGELOG.md).
 
 Du kan køre denne version lokalt med Node.js 22.13 eller nyere. Start `npm start` i mappen med `package.json`, og åbn [den lokale app](http://127.0.0.1:4173/). Den lokale adresse har sit eget browserlager. Tag en sikkerhedskopi af eventuelle eksisterende data før import.
 
 ## Vejledninger og offentlig version
 
-[Åbn Arbejde på GitHub Pages](https://tobiasmejlvang-afk.github.io/Arbejde/). Åbn [brugervejledningen](USER-GUIDE.md) for registrering, kontrol og installation. Læs [opgraderingsvejledningen](MIGRATION-3.5.3.md) før brug af eksisterende data.
+[Åbn Arbejde på GitHub Pages](https://tobiasmejlvang-afk.github.io/Arbejde/). Åbn [brugervejledningen](USER-GUIDE.md) for registrering, kontrol og installation. Læs [vejledningen om lagring og versionsskift](REVIEW-STORAGE.md) før brug af eksisterende data.
 
 Løn har nu syv visninger med kontrol, tidslinje, datostyrede aftaler, lønkalender, simulering og assistent. Planlagte vagter og foreløbige tømmedage opretter ingen arbejdstimer. Ugefridage i en godkendt plan kan påvirke betalingen af allerede registreret arbejde. Dansk OCR og helligdagskalender kører lokalt.
 
-- [Udgivelsesnoter](RELEASE-NOTES-3.5.3.md) og [ændringslog](CHANGELOG.md)
+- [Udgivelsesnoter fra 3.5.3](RELEASE-NOTES-3.5.3.md) og [ændringslog](CHANGELOG.md)
 - [Beregningsprincipper](RULES.md), [lønregler](PAYROLL-RULES.md) og [aftalekilder 2027–2028](ATL-2027-2028.md)
-- [Planer og OCR](PLANER.md), [testrapport](TEST-REPORT-3.5.3.md) og [kendte begrænsninger](KNOWN-ISSUES.md)
+- [Planer og OCR](PLANER.md), [testrapport](TEST-REPORT-3.5.6.md) og [kendte begrænsninger](KNOWN-ISSUES.md)
 
 ## Videreført fra 3.5.2
 
@@ -34,7 +42,7 @@ Appen gemmer data i browserprofilen. Med en konto under **Indstillinger → Logi
 
 ## Version 3.2
 
-Under **Job & kontrakt** kan du angive to fulde timesatser for overarbejde. I 3.5.3 skal du vælge **Manuel fordeling**, før du angiver minutter på sats 2. Appen bruger højst vagtens beregnede overarbejdsminutter på sats 2. Resten beregnes med sats 1, som fortsat er standard for tidligere registreringer. Fordelingen vises i **Løn & opsparing** og følger med i CSV-eksporten.
+Under **Job & kontrakt** kan du angive to fulde timesatser for overarbejde. Vælg **Manuel fordeling**, før du angiver minutter på sats 2. Appen bruger højst vagtens beregnede overarbejdsminutter på sats 2. Resten beregnes med sats 1, som fortsat er standard for tidligere registreringer. Fordelingen vises i **Løn & opsparing** og følger med i CSV-eksporten.
 
 Under **Indstillinger → Avancerede indstillinger** kan du vælge tema, menuplacering og startside. Her kan du også tilpasse overblikkets diagram og aktivitet, hurtigværktøjerne og visningen af timeren. En timer i gang kan stadig afsluttes.
 
