@@ -1,10 +1,16 @@
-# Arbejde · Tid & Løn 3.5.6
+# Arbejde · Tid & Løn 3.5.7
 
-## Kontrolcenter · til gennemgang
+## Rettelser til gennemgang
+
+Denne separate version retter 24 forhold inden for løn, lagring, arbejdsplaner, timer og Kontrolcenter. De gemte arbejdsdata bruger fortsat skema 353. Læs [ændringerne](RELEASE-NOTES-3.5.7.md), [testresultaterne](TEST-REPORT-3.5.7.md) og [vejledningen til versionsskift](MIGRATION-3.5.7.md).
+
+**Udvikling.** Efter ændring af en offlinefil skal du opdatere filkontrollen med `node cache-integrity.mjs --write`. Kør derefter `npm run check` og `npm test`. Udgiv altid den samlede app med en ny cacheversion.
+
+## Kontrolcenter
 
 Overblik viser, hvor mange registreringer du skal se på. Fold datoerne ud, eller vælg **Åbn kontrolcenter**. Du finder også kontrollen under Arbejdstid, Løn og Mere. Lønkontrol er fortsat området til afstemning af en lønseddel.
 
-[Sådan vurderer du en vagt](KONTROLCENTER.md) · [Lagring og gendannelse](REVIEW-STORAGE.md) · [Testresultater](TEST-REPORT-3.5.6.md) · [Brugervejledning](USER-GUIDE.md)
+[Sådan vurderer du en vagt](KONTROLCENTER.md) · [Lagring og gendannelse](REVIEW-STORAGE.md) · [Testresultater](TEST-REPORT-3.5.7.md) · [Brugervejledning](USER-GUIDE.md)
 
 Kontrolkvitteringer og frister ligger lokalt pr. arbejdsrum. Flyt dem separat via **Filtre og handlinger**. Gem begge typer backup, før du skifter enhed eller version. Arbejdsdokumenter og almindelig synkronisering følger fortsat deres egne procedurer.
 
@@ -28,7 +34,7 @@ Løn har nu syv visninger med kontrol, tidslinje, datostyrede aftaler, lønkalen
 
 - [Udgivelsesnoter fra 3.5.3](RELEASE-NOTES-3.5.3.md) og [ændringslog](CHANGELOG.md)
 - [Beregningsprincipper](RULES.md), [lønregler](PAYROLL-RULES.md) og [aftalekilder 2027–2028](ATL-2027-2028.md)
-- [Planer og OCR](PLANER.md), [testrapport](TEST-REPORT-3.5.6.md) og [kendte begrænsninger](KNOWN-ISSUES.md)
+- [Planer og OCR](PLANER.md), [testrapport](TEST-REPORT-3.5.7.md) og [kendte begrænsninger](KNOWN-ISSUES.md)
 
 ## Videreført fra 3.5.2
 

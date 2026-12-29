@@ -1,5 +1,12 @@
 # Ændringslog
 
+## 3.5.7 · særskilt udviklingsversion
+
+- Sikker sletning ved lagerfejl, kontrolleret gendannelse, bevaring af ældre dokumenter, billeder og timer samt genopbygning af en manglende offlinepakke.
+- Rettet minimumsbetaling, dagsbeløb, afrunding, sats- og pausekontrol, kontrolhistorik, lønseddelafstemning og simulering i uger med helligdage.
+- Fælles grundlag for egne planer, normal arbejdstid, delvagter, overnatninger og timer.
+- [Alle 24 rettelser](RELEASE-NOTES-3.5.7.md) · [Test](TEST-REPORT-3.5.7.md) · [Versionsskift](MIGRATION-3.5.7.md)
+
 ## 3.5.6 · til gennemgang
 
 - Tilføjet kontrolbanner, direkte adgang til hver afvigelse, tid i dag, den eksisterende timer og Kontrolcenter med tre faner, filtrering, samlet godkendelse og frister i dansk tid.

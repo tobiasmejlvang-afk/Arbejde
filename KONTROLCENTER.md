@@ -1,4 +1,6 @@
-# Kontrolcenter · 3.5.6
+# Kontrolcenter · 3.5.7
+
+Historikfilteret bruger typen på tidspunktet for vurderingen. Hændelser fra en ældre udgave uden gemt type vises under **Historik** uden typefilter. Ved en nattevagt over søndag viser en uafklaret fridag kun de minutter, som stadig skal vurderes. Tidsafhængige tillæg kan udløse et spørgsmål om placeringen af en ubetalt pause.
 
 ## Sådan bruger du det
 
@@ -40,4 +42,4 @@ En historisk post uden felter beholder den oprindelige beregningsvej. En post me
 
 Se [separat kontroljournal, backup, konflikter og tilbageførsel](REVIEW-STORAGE.md). Ingen ny overenskomstfortolkning, ny database eller servermigration. Opdateringsbeskeden må først bruges, når timer og kladder er afsluttet og andre vinduer lukket. Undlad at rydde webstedsdata. Udgaven er til gennemgang på en separat branch.
 
-Se også [testene](TEST-REPORT-3.5.6.md) og [kendte begrænsninger](KNOWN-ISSUES.md).
+Se også [testene](TEST-REPORT-3.5.7.md) og [kendte begrænsninger](KNOWN-ISSUES.md).

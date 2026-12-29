@@ -1,9 +1,11 @@
+import {overlappingSlips} from './payroll-review.js';
+import {needsPayrollReview} from './review-issues.js';
 import {classifyDay} from './calendar.js';
 import * as reviewEditor from './review-editor.js';
 import {cycleHelp,routeCycleLabel,routeParity,routeYear} from './route-cycle.js';
 import {checkFields,retainHistory,effectiveJob} from './payroll.js';
 import { defaultJob, defaultPreferences, uid, todayISO, addDays, payPeriod, paydaysBetween, money, hours, durationText, summarize, validateState, WASTE_TYPES } from './domain.js';
-import { entryForPlan, plannedRestDay } from './daily-tools.js';
+import { entryForPlan, plannedRestDay, plannedEntryPreset } from './daily-tools.js';
 
 const typeLabels = { work: 'Arbejdsdag', sick: 'Sygdom', off: 'Fridag', holiday: 'Ferie', freeHoliday: 'Feriefridag', absence: 'Fravær' };
 const weekdays = ['Mandag', 'Tirsdag', 'Onsdag', 'Torsdag', 'Fredag', 'Lørdag', 'Søndag'];
@@ -64,8 +66,11 @@ export function renderPeriodSummary(ctx, rows = ctx.rows || [], period = ctx.ran
   const payslips = (ctx.state.payslips || []).filter(slip => (!ctx.jobFilter || slip.jobId === ctx.jobFilter)
     && (ctx.periodMode === 'pay' ? slip.periodStart >= period?.start && slip.periodEnd <= period?.end
       : slip.payday >= period?.start && slip.payday <= period?.end)).sort((a, b) => b.payday.localeCompare(a.payday));
-  const paidNet = payslips.reduce((total, slip) => total + Math.round(slip.netPay * 100), 0) / 100;
-  const recordedPay = payslips.reduce((total, slip) => total + Math.round(slip.grossPay * 100), 0) / 100;
+  const overlaps = overlappingSlips(ctx.state.payslips || []);
+  const manual = payslips.some(slip => overlaps.has(slip));
+  const provisional = rows.some(needsPayrollReview);
+  const paidNet = manual ? null : payslips.reduce((total, slip) => total + Math.round(slip.netPay * 100), 0) / 100;
+  const recordedPay = manual ? null : payslips.reduce((total, slip) => total + Math.round(slip.grossPay * 100), 0) / 100;
   const payRows = [
     ['Normal løn', totals.normalWorkHours + totals.overtimeHours, totals.normalWorkPay + totals.overtimeBasePay, 'baseHours'],
     ['Sygeløn', totals.sickPaidHours, totals.sickPay, 'sickHours'],
@@ -78,13 +83,15 @@ export function renderPeriodSummary(ctx, rows = ctx.rows || [], period = ctx.ran
     ${totals.rateMissing?'':`<small>Heraf tillæg ${money(totals.sundayHolidaySupplementPay)}</small>`}</dd></div>` : '';
   const slipHours = key => payslips.every(slip => typeof slip[key] === 'number' && Number.isFinite(slip[key]))
     ? hours(payslips.reduce((total, slip) => total + slip[key], 0)) + ' t.' : 'Ikke oplyst';
-  const comparison = ctx.periodMode === 'pay' && payslips.length ? `<div class="period-pay-comparison"><h3>Sammenligning af lønperioden</h3><table class="period-hours-comparison"><caption class="muted">Timer fordelt på lønposter</caption><thead><tr><th scope="col">Lønpost</th><th scope="col">App</th><th scope="col">Lønseddel</th></tr></thead><tbody>${payRows.map(([label, quantity, , key]) => `<tr data-pay-hours="${key}"><th scope="row">${label}</th><td><strong>${hours(quantity)} t.</strong></td><td>${slipHours(key)}</td></tr>`).join('')}</tbody></table><p class="muted small">Normal løn omfatter også grundlønnen for overarbejde. Tillæggenes timer indgår allerede i normaltimerne. Lønseddeltimer vises, når de er angivet for alle periodens lønsedler.</p><details class="period-amount-comparison"><summary>Se sammenligning af beløb</summary><dl><div><dt>Appens registrerede bruttoløn</dt><dd>${money(totals.grossPay)}</dd></div><div><dt>Lønsedlernes ferieberettigede løn</dt><dd>${money(recordedPay)}</dd></div><div><dt>Forskel · app minus lønsedler</dt><dd>${money((Math.round(totals.grossPay * 100) - Math.round(recordedPay * 100)) / 100)}</dd></div></dl><p class="muted small">Afvigelsen kan skyldes manglende dage eller satsfordeling.</p></details></div>` : '';
+  const comparison = manual
+    ? '<div class="period-pay-comparison"><h3>Sammenligning af lønperioden</h3><p class="text-amber">Overlappende lønsedler. Afstem perioderne manuelt i Lønkontrol. Timer og beløb vises kun for hver enkelt lønseddel.</p></div>'
+    : ctx.periodMode === 'pay' && payslips.length ? `<div class="period-pay-comparison"><h3>Sammenligning af lønperioden</h3><table class="period-hours-comparison"><caption class="muted">Timer fordelt på lønposter</caption><thead><tr><th scope="col">Lønpost</th><th scope="col">App</th><th scope="col">Lønseddel</th></tr></thead><tbody>${payRows.map(([label, quantity, , key]) => `<tr data-pay-hours="${key}"><th scope="row">${label}</th><td><strong>${hours(quantity)} t.</strong></td><td>${slipHours(key)}</td></tr>`).join('')}</tbody></table><p class="muted small">Normal løn omfatter også grundlønnen for overarbejde. Tillæggenes timer indgår allerede i normaltimerne. Lønseddeltimer vises, når de er angivet for alle periodens lønsedler.</p><details class="period-amount-comparison"><summary>Se sammenligning af beløb</summary><dl><div><dt>Appens registrerede bruttoløn</dt><dd>${money(totals.grossPay)}</dd></div><div><dt>Lønsedlernes ferieberettigede løn</dt><dd>${money(recordedPay)}</dd></div><div><dt>Forskel · app minus lønsedler</dt><dd>${money((Math.round(totals.grossPay * 100) - Math.round(recordedPay * 100)) / 100)}</dd></div></dl><p class="muted small">Afvigelsen kan skyldes manglende dage eller satsfordeling.</p></details></div>` : '';
   return `<section class="card period-summary" aria-label="Sygdom og løn i den valgte periode">
     <div class="panel-head"><div><span class="surface-label">DEN VALGTE PERIODE</span><h2>Sygdom & løn samlet</h2><p>${attr(ctx, dateText(period?.start))} – ${attr(ctx, dateText(period?.end))}</p></div><div class="row-actions">${payday ? `<span class="badge">Løndag ${attr(ctx, dateText(payday))}</span>` : ''}<button type="button" class="button secondary" data-panel-action="new-payslip">Tilføj udbetaling</button><button type="button" class="button subtle" data-panel-action="import-payslips">Importér lønudbetalinger</button></div></div>
     <div class="period-summary-grid">
       <div class="period-income"><h3>Lønberegning · timer</h3><dl>${payRows.map(([label, quantity, amount, key]) => `<div data-pay-line="${key}"><dt>${label}${key === 'baseHours' ? '<small>Inkl. grundløn for overarbejde</small>' : ''}</dt><dd><strong>${hours(quantity)} t.</strong><small>${money(amount)}</small></dd></div>`).join('')}${totals.extraPay?`<div><dt>Øvrige tillæg</dt><dd>${money(totals.extraPay)}</dd></div>`:''}<div class="period-hours-total"><dt>Betalte timer i alt</dt><dd><strong>${hours(totals.paidHours)} t.</strong></dd></div><div class="period-income-total"><dt>Brutto i alt</dt><dd>${money(totals.grossPay)}</dd></div>${specialWork}</dl><p class="muted">Overtidstillæggenes timer indgår allerede i normaltimerne.</p></div>
       <div class="period-illness"><h3>Sygdom</h3><strong>${totals.sickDays} ${totals.sickDays === 1 ? 'dag' : 'dage'}</strong><p>${hours(totals.sickHours)} planlagte timer</p><p>${money(totals.sickPay)} i beregnet sygeløn</p>${sickRows.length ? `<details><summary>Se sygedagene</summary><ul>${sickRows.map(row => `<li><button type="button" class="text-button" data-panel-action="edit-entry" data-id="${attr(ctx, row.entry.id)}">${attr(ctx, dateText(row.entry.date))}</button><span>${attr(ctx, jobName(ctx, row.entry.jobId))}</span><b>${money(row.grossPay)}</b></li>`).join('')}</ul></details>` : '<p class="muted">Ingen sygedage registreret i perioden.</p>'}</div>
-      <div class="period-payout"><h3>${payslips.length ? 'Netto ifølge lønsedler' : 'Forventet løn'}</h3><strong>${money(payslips.length ? paidNet : totals.grossPay)}</strong><p>${payslips.length ? 'Samlet nettobeløb på de registrerede lønsedler.' : 'Estimeret løn før skat og eget pensionsbidrag.'}</p>${payday ? `<p>Forventet løndag ${attr(ctx, dateText(payday))}.</p>` : '<p class="muted">Vælg Lønperiode og et job for at se løndatoen.</p>'}${!payslips.length ? '<p class="muted">Tilføj lønsedlens nettobeløb, når lønnen er udbetalt.</p>' : ''}${totals.rateMissing ? '<p class="text-amber">Der mangler satser. Lønoverslaget er ufuldstændigt.</p>' : ''}</div>
+      <div class="period-payout"><h3>${payslips.length ? 'Netto ifølge lønsedler' : 'Forventet løn'}</h3><strong>${manual ? 'Afstem manuelt' : money(payslips.length ? paidNet : totals.grossPay)}</strong><p>${manual ? 'Se de enkelte udbetalinger nedenfor.' : payslips.length ? 'Samlet nettobeløb på de registrerede lønsedler.' : 'Estimeret løn før skat og eget pensionsbidrag.'}</p>${payday ? `<p>Forventet løndag ${attr(ctx, dateText(payday))}.</p>` : '<p class="muted">Vælg Lønperiode og et job for at se løndatoen.</p>'}${!payslips.length ? '<p class="muted">Tilføj lønsedlens nettobeløb, når lønnen er udbetalt.</p>' : ''}${totals.rateMissing ? '<p class="text-amber">Der mangler satser. Lønoverslaget er ufuldstændigt.</p>' : provisional ? '<p class="text-amber">Foreløbig beregning. Gennemgå markeringerne i Kontrolcenter.</p>' : ''}</div>
     </div>${comparison}${payslips.length ? `<div class="period-payments"><h3>Lønudbetalinger</h3><p class="muted small">${ctx.periodMode === 'pay' ? 'Lønsedler for den viste lønperiode.' : 'Udbetalinger med løndag i den viste måned. Vælg Lønperiode for at sammenholde samme datointerval.'} Ferieberettiget løn bruges som sammenligningsgrundlag for appens løn.</p><ul>${payslips.map(slip => `<li><div><strong>${attr(ctx, dateText(slip.payday))} · ${attr(ctx, jobName(ctx, slip.jobId))}</strong><p>${attr(ctx, dateText(slip.periodStart))} – ${attr(ctx, dateText(slip.periodEnd))}</p><p>Ferieberettiget løn ${money(slip.grossPay)} · ${slip.payday > todayISO() ? 'Til udbetaling efter skat' : 'Udbetalt efter skat'} ${money(slip.netPay)}</p>${slip.sickHours !== undefined || slip.sickPay !== undefined ? `<p>Sygdom på lønsedlen${slip.sickHours !== undefined ? ` · ${hours(slip.sickHours)} timer` : ''}${slip.sickPay !== undefined ? ` · ${money(slip.sickPay)}` : ''}</p>` : ''}${slip.notes ? `<p class="muted">${attr(ctx, slip.notes)}</p>` : ''}</div><div class="row-actions"><button type="button" class="button subtle" data-panel-action="edit-payslip" data-id="${attr(ctx, slip.id)}">Ret</button><button type="button" class="button subtle danger" data-panel-action="delete-payslip" data-id="${attr(ctx, slip.id)}">Slet</button></div></li>`).join('')}</ul></div>` : ''}<input id="payslips-file" type="file" accept="application/json,.json" hidden></section>`;
 }
 
@@ -121,13 +128,6 @@ function calendarMonth(ctx) {
 function plansOn(ctx, date) {
   const weekday = safeDate(date).getDay() || 7;
   return (ctx.state.plans || []).filter(plan => plan.date ? plan.date === date : date >= plan.from && date <= plan.to && (plan.weekdays || []).map(Number).includes(weekday));
-}
-
-function unlinkedEntryMatchesPlan(entry, plan, date) {
-  if (entry.planId || entry.date !== date || entry.jobId !== plan.jobId) return false;
-  const identity = ['vehicle', 'driver'].filter(key => String(plan[key] || '').trim());
-  if (!identity.length) return plan.source?.type !== 'pdf';
-  return identity.every(key => String(entry[key] || '').trim().toLocaleLowerCase('da-DK') === String(plan[key]).trim().toLocaleLowerCase('da-DK'));
 }
 
 function planSource(ctx, plan) {
@@ -202,8 +202,10 @@ export function renderCalendar(ctx) {
       const date = addDays(first, index);
       const day=classifyDay(date,ctx.job||ctx.state.jobs[0]);
       const entries = byDate.get(date) || [];
+      // One unlinked entry can share a vehicle or date with several plans.
+      // Only a confirmed match may hide a plan's registration button.
       const plans = plansOn(ctx, date).filter(plan => plan.restDay || plan.kind === 'unassigned' || plan.source?.type === 'calendar' ||
-        (!entryForPlan(ctx.state, plan, date) && !entries.some(entry => unlinkedEntryMatchesPlan(entry, plan, date))));
+        !entryForPlan(ctx.state, plan, date));
       const dailyPaydays = paydays.get(date) || [];
       const outside = date.slice(0, 7) !== monthISO.slice(0, 7);
       const weekLabel = `Uge ${day.week} i ${day.weekYear}`;
@@ -383,9 +385,20 @@ function saveChange(ctx, message, options) {
   return true;
 }
 
+function saveRemoval(ctx, changes, message) {
+  const saved = ctx.saveRemoval
+    ? ctx.saveRemoval(changes)
+    : reviewEditor.commitDraft(ctx.state, changes, () => ctx.save(), () => ctx.render?.());
+  if (!saved) { ctx.toast('Sletningen blev ikke gemt. Dine oplysninger er bevaret.'); return false; }
+  ctx.toast(ctx.isDemo ? 'Ændringen vises kun i demovisningen.' : message);
+  return true;
+}
+
 function savePayslips(ctx, payslips, message) {
   const validation = validateState({ ...ctx.state, payslips });
   if (!validation.ok) { ctx.toast(validation.errors[0] || 'Kontrollér lønudbetalingen.'); return false; }
+  if (payslips.length < (ctx.state.payslips?.length || 0))
+    return saveRemoval(ctx, {payslips: validation.state.payslips}, message);
   const previous = ctx.state.payslips;
   ctx.state.payslips = validation.state.payslips;
   let saved = false;
@@ -519,9 +532,11 @@ function deleteRouteTemplate(ctx, id) {
   const route = ctx.state.routeTemplates?.find(item => item.id === id);
   if (!route) return;
   return ctx.showConfirm('Slet gemt rute?', `“${route.name}” fjernes som valgmulighed ved nye registreringer.`, () => {
-    ctx.state.routeTemplates = ctx.state.routeTemplates.filter(item => item.id !== id);
-    if (ctx.state.settings.preferences?.defaultRouteId === id) ctx.state.settings.preferences.defaultRouteId = '';
-    return saveChange(ctx, 'Ruten er slettet.');
+    const changes = {routeTemplates: ctx.state.routeTemplates.filter(item => item.id !== id)};
+    const {settings} = ctx.state;
+    if (settings.preferences?.defaultRouteId === id)
+      changes.settings = {...settings, preferences: {...settings.preferences, defaultRouteId: ''}};
+    return saveRemoval(ctx, changes, 'Ruten er slettet.');
   });
 }
 
@@ -833,9 +848,11 @@ async function importBackup(ctx, file) {
     if (!unchanged()) {ctx.toast('Data blev ændret, mens filen blev læst. Vælg kopien igen.');return;}
     const validation = validateState(data);
     if (!validation.ok) { ctx.toast(`Kopien kunne ikke indlæses: ${(validation.errors || []).slice(0, 2).join(' ') || 'Ugyldigt dataformat.'}`); return; }
-    const incoming = validation.state;
+    // Validation normalizes legacy records for calculations. Restore the
+    // validated source instead, without manufacturing optional fields.
+    const incoming = data;
     if (ctx.isDemo || ctx.timer?.snapshot?.()) { ctx.toast('Skift til dine egne data og afslut timeren, før sikkerhedskopien importeres.'); return; }
-    ctx.showConfirm('Importér sikkerhedskopi?', `${ctx.needsRecovery ? 'Download først de oprindelige data fra fejlmeddelelsen, før du erstatter dem. ' : ''}Kopien indeholder ${incoming.entries.length} registreringer, ${incoming.jobs.length} job og ${incoming.plans.length} arbejdsplaner. Den erstatter hele arbejdsrummet, også lønregler og historik. Hvis du er logget ind, synkroniseres ændringen med kontoen. Hent gerne en sikkerhedskopi først.`, () => {
+    ctx.showConfirm('Importér sikkerhedskopi?', `${ctx.needsRecovery ? 'Download først de oprindelige data fra fejlmeddelelsen, før du erstatter dem. ' : ''}Kopien indeholder ${incoming.entries.length} registreringer, ${incoming.jobs.length} job og ${incoming.plans.length} arbejdsplaner. Den erstatter hele arbejdsrummet, også lønregler og historik. Tidligere kontrolkvitteringer afsluttes. En beskadiget kontrolhistorik gemmes separat før ny kontrol. Hvis du er logget ind, synkroniseres ændringen med kontoen. Hent gerne en sikkerhedskopi først.`, () => {
       if (ctx.isDemo || ctx.timer?.snapshot?.()) { ctx.toast('Skift til dine egne data og afslut timeren, før sikkerhedskopien importeres.'); return false; }
       if (!unchanged()) {ctx.toast('Kontrollér de ændrede data, og vælg kopien igen.');return false;}
       ui.work = { query: '', job: '', type: '', month: '' };
@@ -972,7 +989,7 @@ function act(ctx, button) {
     if (typeof ctx.openPlannedEntry === 'function') return ctx.openPlannedEntry(plan, date);
     const kind = plan.kind || 'work';
     if (['unassigned', 'unknown'].includes(kind)) { ctx.toast('Denne plan er kun til information. Kontrollér bemandingen, før du opretter en arbejdsdag.'); return; }
-    ctx.openEntry(null, { type: kind, restDay: plan.restDay === true || plannedRestDay(ctx.state, plan.jobId, date), planId: plan.id, date, jobId: plan.jobId, scheme: plan.scheme || getJob(ctx, plan.jobId)?.scheme || '3', start: plan.start || '', end: plan.end || '', vehicle: plan.vehicle || '', route: plan.route || '', driver: plan.driver || '', colleague: plan.colleague || '', crew: plan.crew || 'Alene' });
+    ctx.openEntry(null, plannedEntryPreset(ctx.state, plan, date));
     return;
   }
   if (action === 'prev-month' || action === 'next-month' || action === 'current-month') {
@@ -982,15 +999,18 @@ function act(ctx, button) {
     if (typeof ctx.setCalendarDate === 'function') ctx.setCalendarDate(ui.month); else ctx.render();
     return;
   }
-  if (action === 'delete-plan') return ctx.showConfirm('Slet arbejdsplan?', 'Planlagte dage fra denne plan fjernes fra kalenderen. Allerede gemte registreringer beholdes.', () => { ctx.state.plans = ctx.state.plans.filter(plan => plan.id !== id); return saveChange(ctx, 'Arbejdsplanen er slettet.'); });
+  if (action === 'delete-plan') return ctx.showConfirm('Slet arbejdsplan?', 'Planlagte dage fra denne plan fjernes fra kalenderen. Allerede gemte registreringer beholdes.', () => saveRemoval(ctx, {plans: ctx.state.plans.filter(plan => plan.id !== id)}, 'Arbejdsplanen er slettet.'));
   if (action === 'delete-entry') {
     const entry = ctx.state.entries.find(item => item.id === id);
-    return ctx.showConfirm('Slet registrering?', `${entry ? dateText(entry.date) : 'Registreringen'} fjernes fra kalender, timer og lønoversigt.`, () => { ctx.state.entries = ctx.state.entries.filter(item => item.id !== id); return saveChange(ctx, 'Registreringen er slettet.'); });
+    return ctx.showConfirm('Slet registrering?', `${entry ? dateText(entry.date) : 'Registreringen'} fjernes fra kalender, timer og lønoversigt.`, () => saveRemoval(ctx, {entries: ctx.state.entries.filter(item => item.id !== id)}, 'Registreringen er slettet.'));
   }
   if (action === 'delete-job') {
     if (ctx.timer?.snapshot?.()?.jobId === id) { ctx.toast('Afslut timerens arbejdsdag, før jobbet slettes.'); return; }
     if (getJob(ctx,id)?.payroll || ctx.state.entries.some(entry => entry.jobId === id) || ctx.state.plans.some(plan => plan.jobId === id) || (ctx.state.payslips || []).some(slip => slip.jobId === id)) { ctx.toast('Jobbet bruges af registreringer, arbejdsplaner eller lønudbetalinger. Flyt eller slet dem, før jobbet slettes.'); return; }
-    return ctx.showConfirm('Slet job?', `Kontrakten “${jobName(ctx, id)}” fjernes.`, () => { if (ctx.timer?.snapshot?.()?.jobId === id) { ctx.toast('Afslut timerens arbejdsdag, før jobbet slettes.'); return false; } ctx.state.jobs = ctx.state.jobs.filter(job => job.id !== id); if (ctx.state.settings.defaultJobId === id) ctx.state.settings.defaultJobId = ctx.state.jobs[0]?.id || ''; return saveChange(ctx, 'Jobbet er slettet.'); });
+    return ctx.showConfirm('Slet job?', `Kontrakten “${jobName(ctx, id)}” fjernes.`, () => { if (ctx.timer?.snapshot?.()?.jobId === id) { ctx.toast('Afslut timerens arbejdsdag, før jobbet slettes.'); return false; } const jobs = ctx.state.jobs.filter(job => job.id !== id);
+      const changes = {jobs};
+      if (ctx.state.settings.defaultJobId === id) changes.settings = {...ctx.state.settings, defaultJobId: jobs[0]?.id || ''};
+      return saveRemoval(ctx, changes, 'Jobbet er slettet.'); });
   }
   if (action === 'new-list-item') return editListItem(ctx, list);
   if (action === 'edit-list-item') return editListItem(ctx, list, index);
@@ -1000,8 +1020,10 @@ function act(ctx, button) {
   if (action === 'delete-list-item' && ['vehicles', 'routes'].includes(list)) {
     const value = ctx.state[list][Number(index)];
     if (value === undefined) return;
-    let removed = false;
-    return ctx.showConfirm('Fjern fra listen?', `“${value}” fjernes som valgmulighed. Tidligere registreringer og planer beholdes.`, () => { if (!removed) { ctx.state[list].splice(Number(index), 1); removed = true; } return saveChange(ctx, 'Valgmuligheden er fjernet.'); });
+    return ctx.showConfirm('Fjern fra listen?', `“${value}” fjernes som valgmulighed. Tidligere registreringer og planer beholdes.`, () => {
+      if (ctx.state[list][Number(index)] !== value) { ctx.toast('Listen har ændret sig. Åbn den igen.'); return false; }
+      return saveRemoval(ctx, {[list]: ctx.state[list].filter((_, i) => i !== Number(index))}, 'Valgmuligheden er fjernet.');
+    });
   }
   if (action === 'export-csv') return exportCSV(ctx);
   if (action === 'reset-filters') { ui.work = { query: '', job: '', type: '', month: '' }; ctx.render(); return; }

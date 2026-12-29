@@ -1,4 +1,11 @@
-# Åbne spørgsmål og afgrænsninger · 3.5.6
+# Åbne spørgsmål og afgrænsninger · 3.5.7
+
+## Ved lagerfejl og versionsskift
+
+- En timer, der ikke kan skrives til lageret, bevares i samme fane ved kontoskift. Tvangslukning eller manuel genindlæsning kan stadig miste ændringen, hvis lageret er fuldt.
+- Genopbygning af offlinekopien kræver plads, internet og en komplet tilsvarende pakke. Er kun en ny version tilgængelig, skal appen gennemføre det normale versionsskift. Ryd ikke webstedsdata.
+- En ældre kontrolhændelse kan mangle sin oprindelige type. Den vises uden typefilter. Gem en separat kontrolkopi inden nedgradering, da 3.5.6 kan afvise journaler med nye typefelter.
+- Importerede planer filtreres efter den valgte chauffør eller, hvis denne mangler, standardvognen. Uden begge valg kan alle planer på jobbet indgå. Kontrollér valget inden afstemning.
 
 ## Kontrolcenter
 

@@ -1,3 +1,4 @@
+import {needsPayrollReview} from './review-issues.js';
 import {focusIssue,compareDraft,showComparison} from './review-editor.js';
 import {classifyDay} from './calendar.js';
 import {uid,todayISO,addDays,paydaysBetween,payPeriod,validateState,summarize,calculateAll,hours,durationText,money,dateLabel,defaultJob} from './domain.js';
@@ -114,17 +115,18 @@ export function explanation(r,show=false){
     <div class="pay-timeline">${r.timeline.map(t=>`<div class="pay-block ${t.kind}"><b>${t.date} · ${esc(classifyDay(t.date).label)} · ${t.start}–${t.end} · ${durationText(t.minutes/60)}</b><span>${({regular:'Normaltid',tier1:'Sats 1',tier2:'Sats 2'})[t.kind]} · ${money(t.base)} + ${money(t.ot)} + ${money(t.extra)} pr. time</span><span>${esc(t.profiles.join(' · '))} ${esc(t.rules.join(' · '))}</span></div>`).join('')}</div>
     ${r.detail.map(x=>pair(x.name+' · '+x.source,money(x.amount))).join('')}
     <div class="pay-grid">${Object.entries(accounts).map(([k,name])=>pair(name,money(r[k]))).join('')}</div>
-    ${r.rateMissing?message('Kontrollér manglende satser'):''}${r.overtimeWarnings.map(message).join('')}
+    ${r.rateMissing?message('Kontrollér manglende satser'):''}${r.overtimeWarnings.map(message).join('')}${!r.rateMissing&&!r.overtimeWarnings.length&&needsPayrollReview(r)?message('Foreløbig beregning. Kontrollér fordelingen af overtid.'):''}
     ${show===true?'':`<button class="button secondary" data-edit="${esc(e.id)}">Ret registrering</button>`}</details>`;
 }
 function controlPage(ctx){
   const slips=slipsFor(ctx),sum=summarize(jobRows(ctx));
   return section('Forventet i den viste periode',`<div class="pay-grid">${pair('Betalt',timeText(sum.paidHours))}${pair('Estimeret brutto',money(sum.grossPay))}</div>
+    ${jobRows(ctx).some(needsPayrollReview)?message('Foreløbig beregning. Se markeringerne i Kontrolcenter.'):''}
     <label class="field">Læs lønseddel lokalt<input type="file" id="slip-pdf" accept="application/pdf,.pdf"></label>
     ${check('ocrAll','Brug OCR på alle sider')}<p class="muted" role="status" id="pdf-status">OCR starter automatisk på sider uden tekst. Kontrollér alle forslag før gemning.</p>`,
     button('slip','Indtast lønseddel','primary')+button('add:ledger','Lønkorrektion'))+
     section('Historik for alle lønsedler',slips.map(r=>`<details class="pay-detail"><summary><span>${r.slip.periodStart} – ${r.slip.periodEnd}
-      <small>${r.manual?'Overlappende perioder · afstem manuelt':(r.incomplete?'Foreløbig · ':'')+(r.delta<0?'Mulig manglende betaling':r.delta>0?'Mulig overbetaling':'Brutto stemmer')}</small></span><b>${r.manual?'—':money(r.delta)}</b></summary>
+      <small>${r.manual?'Overlappende perioder · afstem manuelt':r.incomplete?'Foreløbig · kontrollér beregningsgrundlaget':(r.delta<0?'Mulig manglende betaling':r.delta>0?'Mulig overbetaling':'Brutto stemmer')}</small></span><b>${r.manual?'—':money(r.delta)}</b></summary>
       ${pair('Udbetalt netto ifølge lønseddel',money(r.netPay))}${r.corrections.map(c=>pair(c.name+' · '+c.source,money(c.amount))).join('')}
       <p class="muted">Forventet → lønseddel · forskel</p>
       ${r.lines.map(l=>{const fmt=l.field.endsWith('Hours')?timeText:money;return pair(l.name,fmt(l.expected)+' → '+fmt(l.actual)+' · '+fmt(l.delta));}).join('')}
@@ -173,7 +175,7 @@ function runSimulation(ctx,years=false){
       ${pair('Tillæg i alt',money(s.overtimeTier1SupplementPay+s.overtimeTier2SupplementPay+s.extraPay))}${specialWork(s)}
       ${Object.entries(accounts).map(([k,l])=>pair(l,money(s[k]))).join('')}
       ${pair('Arbejdsgiverbetalt værdi',total==null?'Satser mangler':money(total))}
-      ${s.overtimeReviewEntries?message('Kontrollér fordelingen af overtid.'):''}</article>`;
+      ${rows.some(needsPayrollReview)?message('Foreløbig beregning. Kontrollér satser og fordeling.'):''}</article>`;
     }).join('');
     out.insertAdjacentHTML('afterbegin',cards);
   }catch(error){ctx.toast(error.message);}
@@ -187,7 +189,7 @@ function assistantPage(ctx){
     section('Arbejdsplan og forventet løn',plans.map(p=>`<div class="pay-event"><b>${esc(labelDate(p.date))} · uge ${p.day.week} · ${esc(p.day.label)}</b>
     <p>${esc(p.plan.title)} · ${p.scheme} dage · ${esc(p.plan.start)}–${esc(p.plan.end)}</p>
     ${p.problem?message(p.problem):pair('Planlagt / registreret',(p.plannedMinutes==null?'Uden tider':timeText(p.plannedMinutes/60))+' / '+timeText(p.workedMinutes/60))}
-    ${p.estimate?pair('Prognose inkl. tillæg',p.estimate.rateMissing?'Satser mangler':money(p.estimate.grossPay))+pair('Heraf tillæg',money(p.estimate.extraPay+p.estimate.overtimeTier1SupplementPay+p.estimate.overtimeTier2SupplementPay))+specialWork(p.estimate)+
+    ${p.estimate?pair('Prognose inkl. tillæg',p.estimate.rateMissing?'Satser mangler':(needsPayrollReview(p.estimate)?'Foreløbig · ':'')+money(p.estimate.grossPay))+pair('Heraf tillæg',money(p.estimate.extraPay+p.estimate.overtimeTier1SupplementPay+p.estimate.overtimeTier2SupplementPay))+specialWork(p.estimate)+
       `<button class="button secondary" data-planned-entry="${esc(p.plan.id)}" data-plan-date="${p.date}">Gennemgå vagt</button>`:''}</div>`).join('')||message('Ingen planlagte vagter i perioden.'),'','Prognosen omfatter kun ikke-registrerede vagter med tider. Uoplyste pauser er sat til nul i prognosen.');
 }
 export function payAlerts(ctx){
@@ -200,9 +202,9 @@ export function payAlerts(ctx){
     if(n)msgs.push(n+(n===1?' registrering':' registreringer')+' kræver kontrol i perioden.');
     if(ctx.job.payroll?.automation==='auto')for(const i of issues.slice(0,3))msgs.push(i.date+' · '+i.title);
   }else if(!ctx.reviewReport&&ctx.job&&ctx.job.payroll?.automation!=='manual'){
-    const issues=jobRows(ctx).filter(r=>r.rateMissing||r.overtimeWarnings.length);
+    const issues=jobRows(ctx).filter(needsPayrollReview);
     if(issues.length)msgs.push(issues.length+' registreringer kræver kontrol af løn eller satser.');
-    if(ctx.job.payroll?.automation==='auto')for(const r of issues.slice(0,3))msgs.push(r.entry.date+' · '+(r.rateMissing?'Sats mangler':r.overtimeWarnings[0]));
+    if(ctx.job.payroll?.automation==='auto')for(const r of issues.slice(0,3))msgs.push(r.entry.date+' · '+(r.rateMissing?'Sats mangler':r.overtimeWarnings[0]||'Kontrollér overarbejdets fordeling.'));
   }
   return msgs.length?`<div class="pay-alert" role="status"><span>${msgs.map(esc).join('<br>')}</span>${button('tab:assistant','Gennemgå')}</div>`:'';
 }
@@ -352,10 +354,10 @@ function qualityLab(ctx){
   const tests=selfTest(),checked=validateState(ctx.state);
   const mismatch=ctx.calcs.filter(r=>Math.abs(r.basePay+r.overtimePay+r.extraPay-r.grossPay)>0.005);
   ctx.modal('Quality Lab',`<p class="muted">Lokal kontrol med fiktive vagter. Se ændringer og test i CHANGELOG.md.</p>
-    ${pair('App / motor','3.5.6 / '+ENGINE)}${pair('Cache',ctx.cacheVersion||'Ingen aktiv version')}
+    ${pair('App / motor','3.5.7 / '+ENGINE)}${pair('Cache',ctx.cacheVersion||'Ingen aktiv version')}
     ${pair('Migrering',ctx.migrationStatus)}${pair('Synkronisering',ctx.syncStatus)}
     ${pair('Validering',checked.ok?'Godkendt':checked.errors.join(' '))}
-    ${pair('Afvigelser i bruttoløn',mismatch.length)}${pair('Registreringer til kontrol',ctx.calcs.filter(r=>r.rateMissing||r.overtimeWarnings.length).length)}
+    ${pair('Afvigelser i bruttoløn',mismatch.length)}${pair('Registreringer til kontrol',ctx.calcs.filter(needsPayrollReview).length)}
     ${ctx.state.jobs.map(j=>pair(j.name,showProfile(effectiveJob(j,todayISO())))).join('')}
     ${pair('Selvtest',tests.filter(t=>t.pass).length+' bestået · '+tests.filter(t=>!t.pass).length+' fejlet')}
     ${tests.map(t=>pair(t.name,money(t.actual)+' / '+money(t.expected))).join('')}

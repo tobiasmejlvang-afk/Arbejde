@@ -1,3 +1,4 @@
+import './cache-integrity.mjs';
 import {readdirSync} from 'node:fs';
 import { spawnSync } from 'node:child_process';
 

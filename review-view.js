@@ -38,7 +38,7 @@ export function filterReview(items,filters,entries,jobs,history=false){
     const e=entries.get(i.entryId)?.entry,job=jobs.get(i.jobId);
     const date=i.date, status=history?i.to:i.status;
     if(f.status==='active'?!(history?['open','seen'].includes(status):active(i)):f.status&&status!==f.status)return false;
-    if(f.job&&i.jobId!==f.job||f.type&&(i.type||e?.type)!==f.type||f.problem&&i.issueCode!==f.problem||f.severity&&i.severity!==f.severity)return false;
+    if(f.job&&i.jobId!==f.job||f.type&&(history?i.type:i.type||e?.type)!==f.type||f.problem&&i.issueCode!==f.problem||f.severity&&i.severity!==f.severity)return false;
     if(f.date&&date!==f.date||f.month&&!date.startsWith(f.month)||f.year&&!date.startsWith(f.year))return false;
     if(f.week){
       const day=classifyDay(date);

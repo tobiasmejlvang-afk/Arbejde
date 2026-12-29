@@ -26,7 +26,7 @@ const server=http.createServer((req,res)=>{
   }
   try{
     let data=files.get(file);
-    if(file==='sw.js'&&next)data=data.toString().replace("PREFIX + 'v3.5.6'","PREFIX + 'v3.5.6-test'");
+    if(file==='sw.js'&&next)data=data.toString().replace("PREFIX + 'v3.5.7'","PREFIX + 'v3.5.7-test'");
     const csp=file==='assets/ocr/reader.js'?"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'":"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
     res.writeHead(200,{'Content-Type':types[path.extname(file)]||'application/octet-stream','Cache-Control':'no-cache','Content-Security-Policy':csp});res.end(data);
   }catch{console.log('missing file',file);res.writeHead(404);res.end();}
@@ -48,7 +48,7 @@ let browser;
   await page.waitForSelector('#main');
   await page.waitForFunction(()=>navigator.serviceWorker.controller!==null);
   const cache=await page.evaluate(async()=>await caches.keys());
-  assert.deepEqual(cache,['arbejde-/-v3.5.6']);
+  assert.deepEqual(cache,['arbejde-/-v3.5.7']);
   const original=await page.evaluate(async()=>{
     const {emptyState}=await import('./domain.js');
     const state=emptyState();delete state.schemaVersion;
@@ -60,7 +60,7 @@ let browser;
   await page.reload();
   await page.waitForSelector('#main');
   const storage=key=>page.evaluate(key=>localStorage.getItem(key),key);
-  // 3.5.6 keeps legacy documents byte-for-byte until an explicit change.
+  // 3.5.7 keeps legacy documents byte-for-byte until an explicit change.
   assert.equal(await storage('arbejde.data.v1'),original);
   assert.equal(await storage('arbejde.data.v1.before-3.5.3'),null);
   await page.evaluate(async()=>{
@@ -78,6 +78,20 @@ let browser;
   expected.settings.name='Testprofil 2';
   assert.deepEqual(JSON.parse(migrated),expected);
   console.log('PASS deferred migration, original bytes, explicit change and real browser cache');
+  // Simulate eviction in this disposable profile. A failed validation must
+  // not leave half a release in the cache or touch stored working data.
+  await page.evaluate(async key=>{await caches.delete(key);},cache[0]);
+  const trusted=files.get('payroll.js');
+  files.set('payroll.js',Buffer.from('throw Error("wrong version")'));
+  const damaged=await ctx.newPage();
+  assert.equal((await damaged.goto(daily)).status(),503);
+  assert.equal(await damaged.evaluate(async name=>(await (await caches.open(name)).keys()).length,cache[0]),0);
+  files.set('payroll.js',trusted);
+  assert.equal((await damaged.reload()).status(),200);
+  await damaged.waitForSelector('.app-frame #main');
+  await damaged.close();
+  assert.equal(await storage('arbejde.data.v1'),migrated);
+  console.log('PASS atomically repaired missing cache, rejected wrong release, preserved workspace');
   const photos=await page.evaluate(async()=>{
     const {writePhoto,readPhoto}=await import('./photos.js');
     const blob=await (await fetch('./icon-192.png')).blob();
@@ -124,7 +138,7 @@ let browser;
   await pending;
   await page.waitForSelector('#main');
   assert.equal(await storage('arbejde.data.v1'),migrated);
-  assert.deepEqual(await page.evaluate(async()=>await caches.keys()),['arbejde-/-v3.5.6-test']);
+  assert.deepEqual(await page.evaluate(async()=>await caches.keys()),['arbejde-/-v3.5.7-test']);
   assert.deepEqual(errors,[]);
   console.log('PASS user-approved update and no external page requests');
 })().catch(err=>{console.error(err);process.exitCode=1;}).finally(async()=>{if(browser)await browser.close();server.close();});

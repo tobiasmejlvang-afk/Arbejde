@@ -1,6 +1,7 @@
-import {todayISO,addDays,dateLabel,calculateAll,validateEntry,workDate,weekStart,hours,money} from './domain.js';
+import {todayISO,addDays,dateLabel,calculateAll,validateEntry,workDate,weekStart,hours,money,isPersonalPlan,isPlannedRestDay} from './domain.js';
 import {classifyDay} from './calendar.js';
-import {matchSchedulePerson} from './schedule-parser.js';
+import {effectiveJob} from './payroll.js';
+import {needsPayrollReview} from './review-issues.js';
 import {formatTimerElapsed,stopTimer,timerEntryPreset} from './timer-domain.js';
 const kindLabels={work:'Arbejdsdag',off:'Fridag',holiday:'Ferie',freeHoliday:'Feriefridag',sick:'Sygdom',absence:'Fravær',unknown:'Uafklaret',unassigned:'Ingen bemanding'};
 const normalized=v=>String(v||'').trim().toLocaleLowerCase('da-DK');
@@ -9,13 +10,8 @@ function occursOn(plan,date){
   return plan.date?plan.date===date:date>=plan.from&&date<=plan.to&&plan.weekdays?.includes(classifyDay(date).weekday);
 }
 export function plansForDate(state,date=todayISO(),{personal=true}={}){
-  const driver=state.settings.defaultDriver||'',vehicle=state.settings.defaultVehicle||'';
-  return state.plans.filter(p=>occursOn(p,date)).filter(p=>{
-    if(!personal||!['pdf','calendar'].includes(p.source?.type))return true;
-    if(driver){const match=matchSchedulePerson({person:p.driver||'',people:[p.driver,...(p.people||[])].filter(Boolean)},driver);return match.match&&!match.needsReview;}
-    if(vehicle)return normalized(p.vehicle)===normalized(vehicle);
-    return true;
-  }).sort((a,b)=>(a.start||'99:99').localeCompare(b.start||'99:99')||String(a.vehicle).localeCompare(String(b.vehicle),'da',{numeric:true}));
+  return (state.plans || []).filter(p=>occursOn(p,date) && (!personal || isPersonalPlan(state,p)))
+    .sort((a,b)=>(a.start||'99:99').localeCompare(b.start||'99:99')||String(a.vehicle).localeCompare(String(b.vehicle),'da',{numeric:true}));
 }
 export function entriesForPlan(state,plan,date){
   if(!occursOn(plan,date))return [];
@@ -43,29 +39,67 @@ export function entryForPlan(state,plan,date){
   return entriesForPlan(state,plan,date)[0]??null;
 }
 export function plannedRestDay(state,jobId,date=todayISO()){
-  return plansForDate(state,date).some(plan=>plan.jobId===jobId&&plan.kind==='off'&&plan.restDay===true);
+  return isPlannedRestDay(state,jobId,date);
+}
+const workPlansOn = (state,jobId,date) => plansForDate(state,date)
+  .filter(plan=>plan.jobId===jobId && (plan.kind||'work')==='work');
+
+// Two planned intervals describe parts of a day, not two independent norms.
+// The forecast, registration form and timer must propose the same basis.
+export function planSchedule(profile,date,plan,workPlans){
+  const timed=plan?.start && plan.end;
+  const normalStart=timed?plan.start:profile.normalStart,normalEnd=timed?plan.end:profile.normalEnd;
+  if (profile.overtimeRule==='atlFixed' && (!plan || workPlans.length===1)
+      && normalStart && normalEnd && normalStart!==normalEnd)
+    return {normalStart,normalEnd,normalDate:date,overtimeBasis:'fixedSchedule'};
+  return {overtimeBasis:'actualStart'};
+}
+
+export function plannedEntryPreset(state,plan,date){
+  const profile=effectiveJob(state.jobs.find(j=>j.id===plan.jobId),date);
+  const type=plan.kind||'work';
+  return {
+    date,jobId:plan.jobId,scheme:plan.scheme||profile.scheme,type,planId:plan.id,
+    restDay:isPlannedRestDay(state,plan.jobId,date),
+    start:plan.start||'',end:plan.end||'',
+    ...(plan.breakMinutes!=null?{breakMinutes:plan.breakMinutes}:{}),
+    ...(type==='work'?planSchedule(profile,date,plan,workPlansOn(state,plan.jobId,date)):{}),
+    vehicle:plan.vehicle||'',route:plan.route||'',driver:plan.driver||state.settings?.defaultDriver||'',
+    colleague:plan.colleague||'',crew:plan.crew||'Alene',notes:plan.title||''
+  };
+}
+
+export function timerDraft(state,draft){
+  const job=state.jobs.find(j=>j.id===draft.jobId);
+  if (!job) throw Error('Timerens job findes ikke længere. Kontrollér arbejdsdagen, før den gemmes.');
+  // The plan can be moved, deleted or reassigned while the timer is running.
+  // Keep the timer's own times and metadata, dropping a stale link on the draft only.
+  const plans=draft.planId?workPlansOn(state,job.id,draft.date):[];
+  const plan=plans.find(p=>p.id===draft.planId);
+  return {...draft,planId:plan?.id||'',...planSchedule(effectiveJob(job,draft.date),draft.date,plan,plans),
+    crew:plan?.crew||'Alene',colleague:plan?.colleague||'',notes:plan?.title||''};
 }
 export function upcomingPlans(state,days=28){const rows=[];for(let i=0;i<=days&&rows.length<7;i++){const date=addDays(todayISO(),i);for(const plan of plansForDate(state,date))if((plan.kind||'work')==='work')rows.push({plan,date});}return rows.slice(0,7);}
 export function timerEstimate(state,timer,now=Date.now()) {
   const job=state.jobs.find(item=>item.id===timer.jobId);
   if (!job) return 'Vælg job for at se et lønoverslag.';
-  const plan=state.plans.find(item=>item.id===timer.planId);
   let draft;
-  try { draft=timerEntryPreset(stopTimer(timer,now),{adjustDST:true}); }
+  try { draft=timerDraft(state,timerEntryPreset(stopTimer(timer,now),{adjustDST:true})); }
   catch (error) { return error.message; }
   if (!draft.end) return 'Lønoverslag vises efter første hele minut.';
-  const hasPlan=plan?.start && plan.end;
-  const normalStart=hasPlan?plan.start:job.normalStart,normalEnd=hasPlan?plan.end:job.normalEnd;
-  const fixed=job.overtimeRule==='atlFixed' && normalStart && normalEnd && normalStart!==normalEnd;
-  const entry={...draft,id:'preview-'+timer.id,crew:'Alene',empties:0,waste:[],extras:[],restMode:'auto',overtimeMode:'auto',
-    ...(fixed?{normalStart,normalEnd,normalDate:draft.date,overtimeBasis:'fixedSchedule'}:{overtimeBasis:'actualStart'})};
-  const monday=weekStart(draft.date);
-  const entries=state.entries.filter(item=>item.jobId===job.id && (item.timerId===timer.id || weekStart(workDate(item,job))===monday));
-  const warnings=validateEntry(entry,{...state,entries});
+  const entry={...draft,id:'preview-'+timer.id,empties:0,waste:[],extras:[],restMode:'auto',overtimeMode:'auto'};
+  // A Sunday night can overlap Monday even when its normal workweek is different.
+  // Check neighbouring dates and timer ids first. Only the pay calculation is weekly.
+  const yesterday=addDays(draft.date,-1),tomorrow=addDays(draft.date,1);
+  const adjacent=state.entries.filter(item=>item.timerId===timer.id || (item.jobId===job.id && item.date>=yesterday && item.date<=tomorrow));
+  const warnings=validateEntry(entry,{...state,entries:adjacent});
   if (warnings.length) return 'Lønoverslag afventer · '+warnings[0];
+  const monday=weekStart(draft.date);
+  const entries=state.entries.filter(item=>item.jobId===job.id && weekStart(workDate(item,job))===monday);
   const result=calculateAll({...state,entries:[...entries,entry]}).find(row=>row.entry.id===entry.id);
   if (!result || result.rateMissing || !job.hourlyRate && !result.job?.hourlyRate) return 'Udfyld lønsatser for at se et lønoverslag.';
-  return `Vejledende · ${hours(result.paidHours)} betalte timer · ${money(result.grossPay)} brutto${result.overtimeWarnings?.length?' · kontrollér tillæg':''}`;
+  const detached=timer.planId&&!draft.planId?' · planen er ændret, kontrollér tider og job':'';
+  return `Vejledende · ${hours(result.paidHours)} betalte timer · ${money(result.grossPay)} brutto${needsPayrollReview(result)?' · kontrollér tillæg og overarbejde':''}${detached}`;
 }
 function planRow(ctx,plan,date){const info=classifyDay(date,ctx.state.jobs.find(job=>job.id===plan.jobId));const e=ctx.escape,entry=entryForPlan(ctx.state,plan,date),kind=plan.kind||'work',label=plan.restDay?'Ugentlig fridag':kindLabels[kind]||'Planlagt';return `<article class="today-plan ${entry?'today-plan-done':''}"><div class="today-plan-date"><span>${e(dateLabel(date,{weekday:'short'}))}</span><b>${Number(date.slice(-2))}</b></div><div class="today-plan-copy"><span class="surface-label">${e(label)} · Uge ${e(info.week)} · ${e(info.label)}${plan.scheme?' · '+e(plan.scheme)+' dage':''}</span><h3>${e(plan.title||vehicleLabel(plan.vehicle))}</h3><p>${e([vehicleLabel(plan.vehicle),plan.driver||((plan.people||[]).join(' / '))].filter(Boolean).join(' · '))}</p><div class="today-plan-tags"><span class="badge">${kind==='work'?(plan.start&&plan.end?`${e(plan.start)} – ${e(plan.end)}`:'Tider ikke angivet'):e(label)}</span>${plan.source?.type==='pdf'?`<span class="source-badge">PDF · uge ${Number(plan.source.week)||'—'}</span>`:''}${entry?'<span class="badge success">Registreret</span>':''}</div>${plan.restDay?'<p class="muted small">Arbejder du på fridagen? Vælg Arbejdsdag i registreringen.</p>':''}</div><button class="button ${entry?'secondary':'primary'}" data-planned-entry="${e(plan.id)}" data-plan-date="${date}">${entry?'Se registrering':kind==='work'?'Registrér dagen':kind==='off'?'Registrér fridag':'Se plan'}</button></article>`;}
 export function renderTimerHeader(ctx){const t=ctx.isDemo?null:ctx.timer.snapshot();if(!t)return '';return `<button class="timer-header-pill" data-nav="daglig" aria-label="Åbn din aktive arbejdsdag"><i class="status-dot"></i><span>${t.status==='stopped'?'Klar til at gemme':t.status==='paused'?'Pause':'På arbejde'}</span><b data-timer-elapsed>${formatTimerElapsed(ctx.timer.elapsed())}</b></button>`;}

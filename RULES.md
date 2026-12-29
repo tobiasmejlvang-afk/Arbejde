@@ -1,5 +1,12 @@
 # Beregningsprincipper
 
+## Præciseringer i 3.5.7
+
+- Personlige fridage fra kalender og PDF følger samme filter som Mine planer. Et udtrykkeligt valg på vagten har fortsat forrang.
+- Ved flere planintervaller samme dag bruges faktisk start og fælles dagsnorm som forslag. En delt vagt kan også registreres med et fælles fast tidsrum. Ved en plan uden egen ordning foreslås profilen på arbejdsdatoen.
+- Dagsbeløb under Højeste sammenlignes på tværs af hele den faktiske kalenderdato. Minimum ved tilkald opfyldes før det samlede minimum pr. normaldato. Se [beregningsrækkefølgen](PAYROLL-RULES.md).
+- En vurdering i Kontrolcenter må ikke i sig selv gøre et uafklaret skøn endeligt. Historiske regler og kontrol af faktiske satsperioder følger deres egne datoer.
+
 Dette dokument beskriver appens produktregler. Det er en registrering af de oplyste kontraktprincipper og valgte indstillinger, ikke juridisk rådgivning eller en fortolkning af en overenskomst.
 
 ## Tid

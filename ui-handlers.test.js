@@ -302,7 +302,7 @@ test('quick-list validation and failed-save retries cannot corrupt or delete the
   assert.deepEqual(h.ctx.state.vehicles, ['101', '102', '103']);
   h.act('delete-list-item', { list: 'vehicles', index: '0' });
   h.setDurable(false); assert.equal(h.ctx.confirmValue.submit(), false);
-  assert.deepEqual(h.ctx.state.vehicles, ['102', '103']);
+  assert.deepEqual(h.ctx.state.vehicles, ['101', '102', '103'], 'failed deletion must leave the complete list intact');
   h.setDurable(true); assert.equal(h.ctx.confirmValue.submit(), true);
   assert.deepEqual(h.ctx.state.vehicles, ['102', '103']);
 });
@@ -430,3 +430,23 @@ test('changing the active data object clears stale PDF selections and acknowledg
   assert.equal(h.ctx.saves, 0); assert.equal(h.ctx.state.plans.length, 0);
   assert.ok(h.rowData().every(row => !row.selected));
 });
+
+for (const [action,key] of [['delete-entry','entries'],['delete-plan','plans'],['delete-route-template','routeTemplates'],['delete-job','jobs']]) {
+  test(action+' is rolled back on failure, including when a later unrelated change is saved', async t => {
+    const h = harness(t,await panels()), state=h.ctx.state;
+    const id=state.jobs[0].id;
+    if(key!=='jobs')state[key]=[{id,date:'2026-11-09',name:'Test'}];
+    if(key==='routeTemplates')state.settings.preferences.defaultRouteId=id;
+    const before=structuredClone(state);
+    h.act(action,{id});
+    h.setDurable(false);
+    assert.equal(h.ctx.confirmValue.submit(),false);
+    assert.deepEqual(state,before);
+    h.setDurable(true);
+    state.settings.name='Fiktiv';
+    assert.ok(h.ctx.save());
+    assert.deepEqual(state[key],before[key]);
+    assert.equal(h.ctx.confirmValue.submit(),true);
+    assert.equal(state[key].length,0);
+  });
+}

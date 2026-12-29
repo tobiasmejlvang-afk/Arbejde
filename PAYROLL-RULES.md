@@ -1,4 +1,14 @@
-# Lønregler · motor 3.5.6
+# Lønregler · motor 3.5.7
+
+## Beregning og afstemning i 3.5.7
+
+Ved hele minutter og satser i hele øre summeres minutter gange øresats. Først ved afregning af lønarten divideres med 60 og afrundes til øre. Ældre brøkminutter og procentberegnede undersatser bevarer ekstra præcision frem til afregning. Tillæg, der rammer enkelte intervaller, kontrolleres også for ukendt placering af en ubetalt pause. En lav samlet overtidssats kontrolleres i det tidsrum, hvor den anvendes.
+
+Dagsbeløb udvælges én gang pr. job og kalenderdato på tværs af berettigede delvagter. Ved lige værdier bruges prioritet og dernæst regel-id for en stabil rækkefølge. Det højeste relevante minimum pr. markeret tilkald anvendes først. Derefter suppleres kun op til det højeste relevante minimum for den normale arbejdsdag. Eksempelvis giver tre timers arbejde og et særskilt tilkald på én time med fire timers tilkaldsminimum og fire timers dagsminimum syv betalte timer. Eksemplet forudsætter aktiverede individuelle regler.
+
+En lønseddel med delvis eller uafklaret fordeling vises foreløbigt. Overlappende perioder på det samme job må afstemmes enkeltvis.
+
+## Baggrund fra 3.5.6
 
 Kontrolcenter bruger det eksisterende lønresultat. Versionsnummeret identificerer koden. Ingen lønsats eller betalingsregel ændres i denne version. En kvittering ændrer kun kontrollens status. Den kan aldrig bekræfte en overenskomst, gøre et skøn endeligt eller udløse betaling. Se [kontrolregler](KONTROLCENTER.md).
 
@@ -52,6 +62,6 @@ Kilder, paragraffer og satser for den generelle aftale fremgår af [ATL og renov
 ## Årsskiftet i 3.5.5
 
 - En positiv stigning i kroner kan først lægges til en kendt grundløn. En gyldig tidligere absolut sats kan give det nødvendige grundlag. Forslag ændrer ingen registreringer. Manglende grundlag vises i kalenderen uden fremskrivning.
-- En uplaceret ubetalt pause over midnat udløser kontrol ved ændret søn- eller helligdagsstatus eller ændrede profilfelter. Det foreløbige beløb bevares, også ved manuel fordeling. Et ændret profilfelt kan være irrelevant for vagten. En isoleret ændring af en tidsbestemt tillægsregel er ikke dækket af den nye kontrol.
+- En uplaceret ubetalt pause over midnat udløser kontrol ved ændret søn- eller helligdagsstatus eller ændrede profilfelter. Det foreløbige beløb bevares, også ved manuel fordeling. Et ændret profilfelt kan være irrelevant for vagten. Fra 3.5.7 kontrolleres også skiftende tillægsdækning ved ukendt pauseplacering.
 - Kun en gyldig dato med firecifret år og tocifret måned og dag i formen YYYY-MM-DD optages i kalenderens cache. ISO-uge 53 slutter søndag 3. januar 2027. Jobbets anker og rapportering efter faktisk startdato er uændret.
 - Forskudt tid kræver individuel kontrol. Skabeloner med `when: 'all'` rammer også weekendtimer. Kontrollér ugedage, varsling og overlap med overtid før aktivering. Ingen nye tillæg aktiveres af opdateringen.
