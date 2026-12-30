@@ -1,6 +1,6 @@
 import {classifyDay,isSundayOrHoliday} from './calendar.js';
 
-export const ENGINE='3.5.7';
+export const ENGINE='3.5.8';
 export const amounts={hourlyRate:'Grundløn',overtimeRate:'Overarbejde 1',overtimeRate2:'Overarbejde 2',
   choicePercent:'Frivalg %',holidayPercent:'Ferie %',pensionEmployee:'Egen pension %',pensionEmployer:'Arbejdsgiverpension %',
   shPercent:'SH %',otherPercent:'Øvrig opsparing %',sickPayPercent:'Sygeløn %'};

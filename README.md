@@ -1,8 +1,14 @@
-# Arbejde · Tid & Løn 3.5.7
+# Arbejde · Tid & Løn 3.5.8
 
-## Rettelser til gennemgang
+## Befordringsfradrag
 
-Denne separate version retter 24 forhold inden for løn, lagring, arbejdsplaner, timer og Kontrolcenter. De gemte arbejdsdata bruger fortsat skema 353. Læs [ændringerne](RELEASE-NOTES-3.5.7.md), [testresultaterne](TEST-REPORT-3.5.7.md) og [vejledningen til versionsskift](MIGRATION-3.5.7.md).
+Åbn **Befordringsfradrag** i hovedmenuen eller fra **Løn**. Se [rute og beregningsregler](BEFORDRING.md) og [testresultater](TEST-REPORT-3.5.8.md). Arbejdsdage hentes direkte fra det aktive arbejdsrum. Fravalg og rettelser på denne side påvirker aldrig løn eller registreringer.
+
+Adresser bruges kun ved aktivt opslag via Photon og FOSSGIS. Gemte afstande og manuelle rettelser virker offline og lagres lokalt pr. arbejdsrum og indkomstår. Skema 353 og eksisterende synkronisering er uændrede.
+
+## Tidligere rettelser i 3.5.7
+
+Version 3.5.7 rettede 24 forhold inden for løn, lagring, arbejdsplaner, timer og Kontrolcenter. De gemte arbejdsdata bruger fortsat skema 353. Læs [ændringerne](RELEASE-NOTES-3.5.7.md), [testresultaterne](TEST-REPORT-3.5.7.md) og [vejledningen til versionsskift](MIGRATION-3.5.7.md).
 
 **Udvikling.** Efter ændring af en offlinefil skal du opdatere filkontrollen med `node cache-integrity.mjs --write`. Kør derefter `npm run check` og `npm test`. Udgiv altid den samlede app med en ny cacheversion.
 
@@ -106,6 +112,7 @@ En aktiv eller stoppet timer, som endnu ikke er gemt som arbejdsregistrering, in
 | Arbejdstid | Daglig timer og manuel registrering |
 | Løn | Normaltid, overarbejde og estimeret brutto |
 | Kalender | Planer, registreringer, fravær og vejledende løndage |
+| Befordringsfradrag | Kørselsdage, afstand, månedsskøn og kopiering af årets kilometerfradrag |
 | Importér arbejdsplan | Lokal import af PDF-ugeplaner og JSON-kalenderfiler med gennemgang |
 | Registreringer | Søg, ret, slet og eksportér arbejdsdage |
 | Opret | Genveje til nye tilføjelser |
@@ -170,6 +177,7 @@ Løn er estimeret brutto før skat og øvrige fradrag. Ukendte satser starter p�
 | `styles.css`, `brand.css`, `assets/brand/` | Responsivt orange/grafit-design og leveret grafik |
 | `domain.js`, `calendar.js`, `payroll.js`, `payroll-review.js` | Tid, klassifikation, priser, opsparinger og kontrol |
 | `payroll-ui.js`, `entry-batch.js` | Lønværktøjer og registrering af flere datoer |
+| `commute.js`, `commute-ui.js`, `commute-route.js`, `commute.css` | Kørselsfradrag, lokal indstilling og adresseopslag |
 | `directory-domain.js`, `directory-ui.js` | Lokalt register |
 | `pdf-reader.js`, `assets/pdfjs/` | Lokal PDF.js-læser med worker, tegnkort, fontdata og licenser |
 | `schedule-parser.js`, `schedule-domain.js`, `schedule-import-ui.js` | Genkendelse, kontrol og import af arbejdsplaner |

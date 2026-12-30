@@ -26,7 +26,7 @@ const server=http.createServer((req,res)=>{
   }
   try{
     let data=files.get(file);
-    if(file==='sw.js'&&next)data=data.toString().replace("PREFIX + 'v3.5.7'","PREFIX + 'v3.5.7-test'");
+    if(file==='sw.js'&&next)data=data.toString().replace("PREFIX + 'v3.5.8-r2'","PREFIX + 'v3.5.8-test'");
     const csp=file==='assets/ocr/reader.js'?"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'":"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
     res.writeHead(200,{'Content-Type':types[path.extname(file)]||'application/octet-stream','Cache-Control':'no-cache','Content-Security-Policy':csp});res.end(data);
   }catch{console.log('missing file',file);res.writeHead(404);res.end();}
@@ -48,7 +48,7 @@ let browser;
   await page.waitForSelector('#main');
   await page.waitForFunction(()=>navigator.serviceWorker.controller!==null);
   const cache=await page.evaluate(async()=>await caches.keys());
-  assert.deepEqual(cache,['arbejde-/-v3.5.7']);
+  assert.deepEqual(cache,['arbejde-/-v3.5.8-r2']);
   const original=await page.evaluate(async()=>{
     const {emptyState}=await import('./domain.js');
     const state=emptyState();delete state.schemaVersion;
@@ -60,7 +60,7 @@ let browser;
   await page.reload();
   await page.waitForSelector('#main');
   const storage=key=>page.evaluate(key=>localStorage.getItem(key),key);
-  // 3.5.7 keeps legacy documents byte-for-byte until an explicit change.
+  // 3.5.8 keeps legacy documents byte-for-byte until an explicit change.
   assert.equal(await storage('arbejde.data.v1'),original);
   assert.equal(await storage('arbejde.data.v1.before-3.5.3'),null);
   await page.evaluate(async()=>{
@@ -138,7 +138,7 @@ let browser;
   await pending;
   await page.waitForSelector('#main');
   assert.equal(await storage('arbejde.data.v1'),migrated);
-  assert.deepEqual(await page.evaluate(async()=>await caches.keys()),['arbejde-/-v3.5.7-test']);
+  assert.deepEqual(await page.evaluate(async()=>await caches.keys()),['arbejde-/-v3.5.8-test']);
   assert.deepEqual(errors,[]);
   console.log('PASS user-approved update and no external page requests');
 })().catch(err=>{console.error(err);process.exitCode=1;}).finally(async()=>{if(browser)await browser.close();server.close();});

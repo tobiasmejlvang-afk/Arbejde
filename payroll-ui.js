@@ -209,7 +209,7 @@ export function payAlerts(ctx){
   return msgs.length?`<div class="pay-alert" role="status"><span>${msgs.map(esc).join('<br>')}</span>${button('tab:assistant','Gennemgå')}</div>`:'';
 }
 export function payrollWorkspace(ctx){
-  const nav=`<nav class="pay-tabs" aria-label="Lønværktøjer">${Object.entries(tabs).map(([k,l])=>button('tab:'+k,l).replace('<button',k===page?'<button aria-current="page"':'<button')).join('')}</nav>`;
+  const nav=`<nav class="pay-tabs" aria-label="Lønværktøjer">${Object.entries(tabs).map(([k,l])=>button('tab:'+k,l).replace('<button',k===page?'<button aria-current="page"':'<button')).join('')}<button class="button secondary" data-nav="befordring">Befordringsfradrag</button></nav>`;
   if(page==='overview'||!ctx.job)return nav+payAlerts(ctx)+renderWageWorkspace(ctx);
   const body={control:controlPage,explain:c=>section('Hvorfor får jeg denne løn?',jobRows(c).map(explanation).join('')||message('Ingen registreringer i denne periode.')),rules:rulePage,calendar:calendarPage,sim:simulator,assistant:assistantPage}[page];
   const toolbar=periodToolbar({...ctx,jobFilter:ctx.job.id}).replace('<option value="">Alle job</option>','');
@@ -354,7 +354,7 @@ function qualityLab(ctx){
   const tests=selfTest(),checked=validateState(ctx.state);
   const mismatch=ctx.calcs.filter(r=>Math.abs(r.basePay+r.overtimePay+r.extraPay-r.grossPay)>0.005);
   ctx.modal('Quality Lab',`<p class="muted">Lokal kontrol med fiktive vagter. Se ændringer og test i CHANGELOG.md.</p>
-    ${pair('App / motor','3.5.7 / '+ENGINE)}${pair('Cache',ctx.cacheVersion||'Ingen aktiv version')}
+    ${pair('App / motor','3.5.8 / '+ENGINE)}${pair('Cache',ctx.cacheVersion||'Ingen aktiv version')}
     ${pair('Migrering',ctx.migrationStatus)}${pair('Synkronisering',ctx.syncStatus)}
     ${pair('Validering',checked.ok?'Godkendt':checked.errors.join(' '))}
     ${pair('Afvigelser i bruttoløn',mismatch.length)}${pair('Registreringer til kontrol',ctx.calcs.filter(needsPayrollReview).length)}

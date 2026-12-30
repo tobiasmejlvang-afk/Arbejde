@@ -1,5 +1,18 @@
 # Ændringslog
 
+## 3.5.8 · anden prøveversion
+
+- Adressefelter understøtter indsatte ruter, indledende punkttegn, skjulte mellemrum og browserens automatiske udfyldning. Ruteopslaget bruger altid de viste felter.
+- Alternativ adressesøgning hos Photon og ét genforsøg ved forbigående netfejl. Der vises status for hvert trin og samlede kilometer ved resultatet.
+- Ny offlineversion `v3.5.8-r2` adskiller de to prøveversioner.
+
+## 3.5.8 · befordringsfradrag
+
+- Tilføjet **Befordringsfradrag** i menuen og ved lønværktøjerne. Registrerede datoer giver en automatisk arbejdsdagstæller. Årsopgørelse og forskudsopgørelse deler turen, mens månedsskøn kun indgår i forskuddet.
+- Automatiske vejafstande ved aktivt opslag og manuel indtastning i begge retninger. Lokale dagsrettelser, fravalg og varsler ved flere ture.
+- Satser efter indkomstår og bopæl, synlig opdeling ved 24 og 120 km samt kopiering i hele kroner. Læs [grundlaget](BEFORDRING.md).
+- Ny offlinepakke. Arbejdsdata, lønregler og synkronisering bruger fortsat de eksisterende formater. [Testresultater](TEST-REPORT-3.5.8.md).
+
 ## 3.5.7 · særskilt udviklingsversion
 
 - Sikker sletning ved lagerfejl, kontrolleret gendannelse, bevaring af ældre dokumenter, billeder og timer samt genopbygning af en manglende offlinepakke.
