@@ -1,4 +1,4 @@
-Se også [brugervejledningen til 3.5.3](USER-GUIDE.md) og [sikker opgradering](MIGRATION-3.5.3.md).
+Se også [brugervejledningen til 3.5.8](USER-GUIDE.md), [kørselsfradrag](BEFORDRING.md) og [sikker opgradering](MIGRATION-3.5.3.md).
 
 # Start her · Arbejde 3
 

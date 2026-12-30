@@ -1,4 +1,10 @@
-# Åbne spørgsmål og afgrænsninger · 3.5.7
+# Åbne spørgsmål og afgrænsninger · 3.5.8
+
+## Befordringsfradrag
+
+- Brug [vejledningen](BEFORDRING.md) og kontrollér afstand, bopæl, kørselsdage og eventuelle særforhold i TastSelv. Et opslag bruger dansk adresse med postnummer og husnummer og kan afvige fra din sædvanlige rute. Kortdækning, serverbelastning og net kan forhindre opslag. Indtast i så fald afstandene selv.
+- Ét årligt satsvalg dækker ikke skift mellem almindeligt område og yderkommune i løbet af året. Appen har en fælles standardafstand for alle job og håndterer individuelle dagsafstande. Den beregner ikke særskilt bro- eller færgefradrag.
+- Kørselsindstillinger ligger alene i enhedens browserlager. De er ikke omfattet af sky- eller sikkerhedskopiering. Fravalg er knyttet til datoen. Kontrollér dem ved ændrede arbejdsdatoer eller manuel gendannelse.
 
 ## Ved lagerfejl og versionsskift
 

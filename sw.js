@@ -1,9 +1,10 @@
 // Increment this version whenever app files change before publishing a release.
 const SCOPE = new URL(self.registration.scope);
 const PREFIX = 'arbejde-' + SCOPE.pathname + '-';
-const CACHE = PREFIX + 'v3.5.7';
+const CACHE = PREFIX + 'v3.5.8-r2';
 const ASSETS = ["review.css","review-issues.js","review-editor.js","review-store.js","review-view.js","review-ui.js","index.html","app.js","styles.css","brand.css","experience.js","domain.js","directory-domain.js","directory-ui.js","panels.js","manifest.webmanifest","icon-192.png","icon-512.png","assets/brand/absence.png","assets/brand/app-icon.png","assets/brand/calendar.png","assets/brand/export.png","assets/brand/job.png","assets/brand/logo-horizontal.png","assets/brand/monogram.png","assets/brand/overview.png","assets/brand/pay.png","assets/brand/settings.png","assets/brand/statistics.png","assets/brand/symbol.png","assets/brand/time.png","assets/brand/vehicle.png","assets/fonts/InterVariable.woff2","pdf-reader.js","schedule-parser.js","schedule-domain.js","schedule-import-ui.js","schedule-import.css","daily-tools.js","daily-tools.css","timer-domain.js","timer-controller.js","assets/pdfjs/pdf.min.mjs","assets/pdfjs/pdf.worker.min.mjs","assets/pdfjs/standard_fonts/FoxitDingbats.pfb","assets/pdfjs/standard_fonts/FoxitFixed.pfb","assets/pdfjs/standard_fonts/FoxitFixedBold.pfb","assets/pdfjs/standard_fonts/FoxitFixedBoldItalic.pfb","assets/pdfjs/standard_fonts/FoxitFixedItalic.pfb","assets/pdfjs/standard_fonts/FoxitSerif.pfb","assets/pdfjs/standard_fonts/FoxitSerifBold.pfb","assets/pdfjs/standard_fonts/FoxitSerifBoldItalic.pfb","assets/pdfjs/standard_fonts/FoxitSerifItalic.pfb","assets/pdfjs/standard_fonts/FoxitSymbol.pfb","assets/pdfjs/standard_fonts/LiberationSans-Bold.ttf","assets/pdfjs/standard_fonts/LiberationSans-BoldItalic.ttf","assets/pdfjs/standard_fonts/LiberationSans-Italic.ttf","assets/pdfjs/standard_fonts/LiberationSans-Regular.ttf","data-store.js","cloud-sync.js","cloud-account.js","photos.js","entry-options.css","assets/supabase/supabase.js","photos.css","preferences.css","waste-centres.js","waste-centres-ui.js","waste-centres.css","responsive.css"];
 ASSETS.push(
+  'commute.js', 'commute-ui.js', 'commute-route.js', 'commute.css',
   'storage-migration.js', 'route-cycle.js', 'pwa-update.js', 'calendar.js', 'payroll.js',
   'payroll-ui.js', 'payroll.css', 'payroll-review.js', 'entry-batch.js', 'schedule-periods.js',
   'assets/ocr/reader.js', 'assets/ocr/tesseract-core-lstm.js',
@@ -19,8 +20,8 @@ const INTEGRITY = {
   "review-store.js": "sha256-veYDnLHEiIzrAGtgO7R4NVCEp+NK8Jy3q+eLDGb6xLA= sha256-xW+dI8O4cQgG6cbDHGan5devhWrWFgcHb5M7YHQSJdQ=",
   "review-view.js": "sha256-pdixZle5ewpOMYhXnKryqZwTLuEfPhZsf1dzlm2+nVk= sha256-vsDdSfbGmf/QsotFSd5MIVBfLQzE2eXg+UFX+t0trPU=",
   "review-ui.js": "sha256-P2qEsnCUjQq+pxZwHOFEvF1zfzbpItutBcNo6HdLSJo= sha256-SPbgs5AQ9Mfph7FBBuzH7oPcV+KjiUH8zxNqMH+oNhM=",
-  "index.html": "sha256-AGIxYQTYoCjLDYJmDJwL8JSkpNXVzxY+T1tS2WDEzmM= sha256-Io25fRw6c4X8MtxXrJDsS0aGRoH/jZhvQ8Voj9FaBDw=",
-  "app.js": "sha256-Gpn0RmbjMy1I922s4VYF6Hg8X0vN1yZoMUz0woG4yhQ= sha256-T7LgzEfRvshhkU59KQs1YfTShNAprAW7DKMMjf9xCn8=",
+  "index.html": "sha256-AVkg3EUsbnppzjsd1Ywh6Cawf1bPRpruzsWXwkWA1s4= sha256-BHtAOh0czqIPPv0ngoK2vSm01MnnSW76ph7IzdV9TuA=",
+  "app.js": "sha256-Ck9vvcGWN/RcOH5Wgkx55XRW1iXWnN0oPNhVpLyw1Z0= sha256-TYYryAXCod4yKe19srzswUToT2W5pBwkcC2PUdxn7wM=",
   "styles.css": "sha256-FAGzfBzZqmL4NOUh4gOJMRBTD1dKdTkhOI5bub17nqE= sha256-gPmepx4fOBDd1xecHb6gxqhx7jpxcdhRA4IZzc5OWA0=",
   "brand.css": "sha256-BAg8Jc/b2Fwoi24LAGGKeFLkqAM1KkzwM7XxZDRKNbk= sha256-ZaqgJcuzqmMdZ+XEU18j7XS8sHSlmpqWZJAUlQEPM/0=",
   "experience.js": "sha256-21I82R1plfIXw0SZ7Ok+mPAY43Dyc51Ijy3hWgpcVvU= sha256-5inwL8R3dwsE8Z4wH3xzX/zvJ/OlY9Psb+HHjiXzetk=",
@@ -28,7 +29,7 @@ const INTEGRITY = {
   "directory-domain.js": "sha256-XC4cUziaYVhERr3Yt0AsaaCk7RqfzvdoaAkG8tBp410= sha256-mCReXZdy2GGbFQSWTvRmtZaNdUuilJ5dE1STuCTIyaM=",
   "directory-ui.js": "sha256-PNRJc1SHl3hw5iY2zNhAYqH+8BJf/2RcIAXqyYZfHsw= sha256-u8c2g7UHtIHOBGwmHpnc7fpS+8xd3GEZUxfOajYntb4=",
   "panels.js": "sha256-E9W3aRWKafp7QLi/BY4LNPVIXiADoGRwMSvTYDy5unE= sha256-lnyK+QIsKwPQ2V7pXrcv9FQTzdqG/VpKMIAKbl5jU34=",
-  "manifest.webmanifest": "sha256-LsYKDU57tnWAErxtv53zsnW5uPyZj+z68KTBFssSeQo= sha256-VUemhVY2ajqWfazj8f4mrhOUf5vpxaKBt9+kX6+CE5w=",
+  "manifest.webmanifest": "sha256-AbyUNXYDGDoYdWQCzd/Vd9nyODOWcYrvcomxKwvl2LY= sha256-Gxh3NFIDNFa7NWbv626EyNq6ohdgAJ9RcqUOI0c4uak=",
   "icon-192.png": "sha256-O5hd9hFC7yJ06sV+aJHtf/RrAls0D+SZQZdcz3bRF6A=",
   "icon-512.png": "sha256-eACtZUE3PlzfCEMBcMe/yAJBwnzYUg02J5FICCKFFi8=",
   "assets/brand/absence.png": "sha256-x545s6cmmP6jcTaA4LZIBf3zaZvZfET2T5dnJoT/uoA=",
@@ -83,12 +84,16 @@ const INTEGRITY = {
   "waste-centres-ui.js": "sha256-Tc7tWElpTsGZ1kaBZdih47Jc7t5PM7wwEaWOQtN1OY4= sha256-g98vK2cI5UrON9n9NtIcQU3vls8Xh/FLG1G/DkTqIU0=",
   "waste-centres.css": "sha256-9/PFzDtunYeG8dDZwB7ykEH65ni05ybLF9ZARxxPESU= sha256-jO5yuyXf54+x3oRo5FOzOP0xvue1RGnGnm4gIAfJJ9w=",
   "responsive.css": "sha256-6er7tXiBpIEGJuaDj16d28w9gVthKY5O5khqBC0SFik= sha256-M/dOwcsZVz6+xrWB6E36OAI5fjVKLhsDQHyA0fkrk3k=",
+  "commute.js": "sha256-LehlJrnkAWxr+J+eR0r2p21ctKiBm9A4P07ubd7+OH8= sha256-hE9Upth3S9tBt002nxVaYrjBEiQ95lR8Gm/TzjUxTBg=",
+  "commute-ui.js": "sha256-Fm/2phm2NW6pTkxXj7/Ccr2CQhPiUvOju+gAaPKK9+Y= sha256-O+xuvDPThW4JTlxszdAjKWMYCOZvGO3Ly8WVokbkPus=",
+  "commute-route.js": "sha256-+HSYhcH+9DsAgHo0hm0lMYJClNjQO4iHazeWEcbe28E= sha256-mX/XzyTOnm7TgKCB7D5akqA7z2+JoRVrtk0TNbcoBR0=",
+  "commute.css": "sha256-Qd6sGPqzffv7YYZQYkHwR/o7NeMiUDiVTfjzGvDLXTg= sha256-iOjpIJZSkJaREEtFevq3bP2V/l+NzwtzaX9r9No8FL0=",
   "storage-migration.js": "sha256-SLR86rhGObwqnst+Wep+ZoF0baevbbE+10OviAP+UJQ= sha256-pbQRb+FC/dldDGiJq3K+8fMsvLYlnsonVGhNmCnXHGQ=",
   "route-cycle.js": "sha256-/Be0a/OBF2oCgnq70zXscxdoQBjTyVRnJs4h8AzOYoU= sha256-CqsQ+t0ptCWXt4jPWIdpVy88gxnawetzo42f9BOZeLw=",
   "pwa-update.js": "sha256-6XjIsUpPOUF7Tx7xGjm4T97hR9q9kquu4Mw83MvG2Mk= sha256-sFcyCthUHXKH8r0WUd7n5C3xTxpsrE0HgsKrZ6mEH/A=",
   "calendar.js": "sha256-NgrTREI2oep/T7BE9CaRMjCNgTyotLr6moVbeuyzcDk= sha256-dc6IQA5H85ojtcwbf4XTJMDxn6jMmkNAHpUTsbOOU3Q=",
-  "payroll.js": "sha256-SEcbPoTToPPrNzsEaB5WhVEkD2p6mt4GAraZeFiBir4= sha256-xYPmM83yi/BWh7prFTYJe5D8th2GrOI5zIGfw9/chuo=",
-  "payroll-ui.js": "sha256-lyAE/0ROZLYJMRGfIbYdgavGsNpJsHfrtR/NNKD+e/I= sha256-sLEkSZM1zBwLeVzH8AMLnCtG9uZXVG1mgBS1K498Cxw=",
+  "payroll.js": "sha256-bHqan5ZouamhHLbATCNxzFQDijzhQSmtemXuZD8Gc18= sha256-pcHpEWzYjs5SFNQ4eg2QwW1pE6hzdS5RTRil47xNimQ=",
+  "payroll-ui.js": "sha256-VdOO5EEhJlphbOef2WoW7cdyt8zQqDdw4SKsMEjlFw4= sha256-iNNV7MPjCGhf7uB44P0RyT2V3QH3WXk98OiAwORTgbc=",
   "payroll.css": "sha256-GchtcI3MW9txjaqYwTRt3CI2EIvhWeBYYJK7rk96rsU= sha256-vufoBaU+C8F1CcBoDo+sfDS/HzyeOlwLg12WqvsIyYQ=",
   "payroll-review.js": "sha256-72dzTTLTMPR6RcFtA2gpP4l98ag2fjHQN0xHPKV/73I= sha256-gbjLPlBKG7U96vJWMD/MLR1OX+zKwzbKtRGR/lhvB9w=",
   "entry-batch.js": "sha256-4tWiRTPTpTtJ2qCH87fvaEDwyESQkP6Va6idLJ5Oa6o= sha256-Ozo+t7jp2u2RLgZR1VIWk23VoWs6LEtseS4BU+B6ChU=",

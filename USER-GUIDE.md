@@ -1,4 +1,10 @@
-# Arbejde · Tid & Løn 3.5.7
+# Arbejde · Tid & Løn 3.5.8
+
+## Kørselsfradrag til SKAT
+
+Åbn **Befordringsfradrag** fra hovedmenuen eller **Løn**. Indtast to adresser og vælg **Beregn afstand**, eller indtast km manuelt. Kontrollér bopælssatsen og åbn årets måneder for at fravælge dage uden kørsel. Under **Forskudsopgørelse** kan du angive forventede kørselsdage i alt for hver måned. **Kopiér beløb** giver årssummen i hele kroner.
+
+Læs [eksempler, satser og brug af TastSelv](BEFORDRING.md). Kilometer og undtagelser gemmes kun på enheden. Notér dem før skift af enhed. Arbejdsregistreringer indgår som hidtil i appens sikkerhedskopi.
 
 ## Når noget ikke kan gemmes
 
